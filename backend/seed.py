@@ -11,6 +11,7 @@ from app.database import client, db, ensure_indexes, next_id, now
 from app.security import hash_password
 from plugins.auth.routes import create_patient
 from plugins.family.routes import create_dependent, join_family
+from plugins.records.consent import give_consent, has_consent
 from plugins.tickets.service import create_ticket, event, make_draft
 
 PASSWORD = "CuraDemo#26"
@@ -41,6 +42,8 @@ def visit(patient: dict, doctor: dict, days: int, reason: str, notes: str, rx: s
         "doctor_name": doctor["name"], "specialty": doctor["specialty"], "clinic": doctor["clinic"], "date": at, "status": "completed",
         "completed_at": at, "reason": reason, "notes": notes, "prescription": rx,
         "addenda": [{"at": at + timedelta(days=2), "text": addendum}] if addendum else []})
+    if not has_consent(doctor["_id"], patient["patient_id"]):
+        give_consent(patient["patient_id"], doctor, {"id": patient.get("_id"), "name": patient.get("agreed_by", patient["name"])}, at)
 
 
 def run() -> None:
@@ -88,7 +91,7 @@ def run() -> None:
     lakshmi = create_patient("Lakshmi Nair", "lakshmi@cura.demo", PASSWORD, "1957-02-18", "+91 90000 00006", gender="Female", blood_group="B+",
                              allergies="None known", conditions="Type 2 diabetes", emergency_contact="Meera Nair, +91 90000 00001")
     join_family(meera, lakshmi["patient_id"], "Mother", "shared code")
-    aarav_p, diya_p = ({"patient_id": pid, "name": n} for pid, n in ((aarav, "Aarav Nair"), (diya, "Diya Nair")))
+    aarav_p, diya_p = ({"patient_id": pid, "name": n, "_id": meera["_id"], "agreed_by": "Meera Nair"} for pid, n in ((aarav, "Aarav Nair"), (diya, "Diya Nair")))
     visit(aarav_p, kavya, 130, "School health check", "Height and weight on track for age. Vision normal. Peanut allergy noted on school form.")
     visit(aarav_p, kavya, 12, "Cough and cold", "Runny nose and cough for four days, no fever. Chest clear. Viral cold, no antibiotics needed.",
           "Saline nasal drops, 2 drops each side, 3 times a day, 5 days\nHoney in warm water at bedtime")

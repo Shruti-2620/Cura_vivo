@@ -1,14 +1,16 @@
 """Digital Health Records: profiles, visits, notes, prescriptions, timeline."""
 from datetime import date
 
+from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from app.database import db, next_id, now, out
 from app.security import get_current_user, rate_limit, require
 from plugins.audit.service import log
-from plugins.records.access import authorize_record, has_treated, treating_doctors
+from plugins.records.access import authorize_record, treating_doctors
 from plugins.records.codes import create_code, use_code
+from plugins.records.consent import TEXT, give_consent, has_consent, withdraw_consent
 
 router = APIRouter(prefix="/api/v1/records", tags=["records"])
 
@@ -29,6 +31,10 @@ class Profile(BaseModel):
         if not date(1900, 1, 1) <= v <= date.today():
             raise ValueError("enter a valid date")
         return v
+
+
+class Agree(BaseModel):
+    consent: bool
 
 
 class CheckIn(BaseModel):
@@ -97,12 +103,35 @@ def update_profile(patient_id: str, body: Profile, user: dict = Depends(require(
 
 
 @router.post("/patients/{patient_id}/visit-code")
-def visit_code(patient_id: str, user: dict = Depends(require("patient"))):
-    """A one-time code shown at the desk: this is what makes a first visit real."""
+def visit_code(patient_id: str, body: Agree, user: dict = Depends(require("patient"))):
+    """The patient agrees first, then gets a one-time code. The doctor who uses the code is the one they consented to."""
     authorize_record(user, patient_id)
+    if not body.consent:
+        raise HTTPException(422, "Please agree before sharing this record.")
     rate_limit(f"code:{user['_id']}", 10, 60)
-    log(user, "created visit code", patient_id=patient_id)
-    return create_code(patient_id, "visit")
+    log(user, "agreed to share, created visit code", patient_id=patient_id)
+    return create_code(patient_id, "visit", user)
+
+
+@router.get("/consent-text")
+def consent_text():
+    return {"text": TEXT}
+
+
+@router.get("/patients/{patient_id}/consents")
+def list_consents(patient_id: str, user: dict = Depends(require("patient"))):
+    """Every consent ever given for this record, including withdrawn ones."""
+    authorize_record(user, patient_id)
+    return out(list(db.consents.find({"patient_id": patient_id}, {"given_by": 0}).sort("given_at", -1).limit(100)))
+
+
+@router.delete("/patients/{patient_id}/consents/{doctor_id}", status_code=204)
+def stop_access(patient_id: str, doctor_id: str, user: dict = Depends(require("patient"))):
+    """Takes effect on the doctor's very next request."""
+    authorize_record(user, patient_id)
+    if not ObjectId.is_valid(doctor_id) or not withdraw_consent(patient_id, ObjectId(doctor_id)):
+        raise HTTPException(404, "That doctor does not have access.")
+    log(user, "withdrew consent", patient_id=patient_id, detail=doctor_id)
 
 
 @router.get("/patients/{patient_id}/access-log")
@@ -111,7 +140,7 @@ def access_log(patient_id: str, user: dict = Depends(require("patient"))):
     authorize_record(user, patient_id)
     rows = db.auditlogs.find(
         {"patient_id": patient_id, "user_id": {"$ne": user["_id"]}},
-        {"at": 1, "user_name": 1, "role": 1, "action": 1, "allowed": 1},
+        {"at": 1, "user_name": 1, "role": 1, "action": 1, "allowed": 1, "session": 1},
     ).sort("at", -1).limit(50)
     return out(list(rows))
 
@@ -128,7 +157,9 @@ def my_patients(q: str = "", user: dict = Depends(require("doctor"))):
         {"$sort": {"last_visit": -1}},
     ]))
     people = {p["_id"]: p for p in db.patients.find({"_id": {"$in": [r["_id"] for r in rows]}})}
-    rows = [{**r, "name": people[r["_id"]]["name"], "dob": people[r["_id"]]["dob"]} for r in rows if r["_id"] in people]
+    agreed = {c["patient_id"] for c in db.consents.find({"doctor_id": user["_id"], "status": "active"}, {"patient_id": 1})}
+    rows = [{**r, "name": people[r["_id"]]["name"], "dob": people[r["_id"]]["dob"], "consent": r["_id"] in agreed}
+            for r in rows if r["_id"] in people]
     needle = q.strip().lower()
     return out([r for r in rows if needle in r["name"].lower() or needle in r["_id"].lower()])
 
@@ -137,9 +168,13 @@ def my_patients(q: str = "", user: dict = Depends(require("doctor"))):
 def check_in(body: CheckIn, user: dict = Depends(require("doctor"))):
     rate_limit(f"checkin:{user['_id']}", 10, 60)
     pid = body.patient_id.strip().upper()
-    if not use_code(pid, "visit", body.code):
+    given_by = use_code(pid, "visit", body.code)
+    if not given_by:
         log(user, "failed check-in", patient_id=pid, allowed=False)
         raise HTTPException(403, "That patient ID and code do not match, or the code has expired.")
+    if not has_consent(user["_id"], pid):
+        give_consent(pid, user, given_by)
+    log(user, "received consent", patient_id=pid, detail=f"from {given_by['name']}")
     return out(open_visit(user, db.patients.find_one({"_id": pid}), body.reason))
 
 
@@ -161,7 +196,8 @@ def follow_up(patient_id: str, body: NewVisit, user: dict = Depends(require("doc
 
 def own_visit(visit_id: str, user: dict) -> dict:
     visit = db.visits.find_one({"_id": visit_id})
-    if not visit or not has_treated(user, visit["patient_id"]) or visit["doctor_id"] != user["_id"]:
+    # A doctor may always finish their own note, even if consent to read the rest was withdrawn
+    if not visit or visit["doctor_id"] != user["_id"]:
         log(user, "tried to edit visit", patient_id=visit and visit["patient_id"], detail=visit_id, allowed=False)
         raise HTTPException(403, "Only the doctor who held this visit can write in it.")
     return visit

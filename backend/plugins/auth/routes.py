@@ -53,11 +53,14 @@ def login(body: Login, request: Request):
     rate_limit(f"login:{client_ip(request)}:{email}", 8, 60)
     user = db.users.find_one({"email": email})
     if not verify_password(body.password, user and user["password"]):
+        if user:
+            log({**user, "_ip": client_ip(request)}, "failed sign-in", allowed=False)
         raise HTTPException(401, "Email or password is incorrect.")
     if not user.get("active", True):
         raise HTTPException(403, "This account has been deactivated.")
-    log(user, "signed in")
-    return {"token": create_access_token(user), "user": public(user)}
+    token = create_access_token(user)
+    log({**user, "_ip": client_ip(request)}, "signed in")
+    return {"token": token, "user": public(user)}
 
 
 @router.post("/register", status_code=201)
@@ -68,6 +71,11 @@ def register(body: Register, request: Request):
     user = create_patient(body.name.strip(), body.email, body.password, body.dob.isoformat(), body.phone.strip())
     log(user, "created account", patient_id=user["patient_id"])
     return {"token": create_access_token(user), "user": public(user)}
+
+
+@router.post("/logout", status_code=204)
+def logout(user: dict = Depends(get_current_user)):
+    log(user, "signed out")
 
 
 @router.get("/me")

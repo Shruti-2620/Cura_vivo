@@ -20,7 +20,7 @@ def test_lobby_lists_separate_records(who, ids, kids):
 def test_other_families_are_blocked(who, kids):
     for pid in kids.values():
         assert who["arjun"]("GET", f"/records/patients/{pid}").status_code == 403
-        assert who["arjun"]("POST", f"/records/patients/{pid}/visit-code").status_code == 403
+        assert who["arjun"]("POST", f"/records/patients/{pid}/visit-code", {"consent": True}).status_code == 403
         assert who["arjun"]("GET", f"/records/patients/{pid}/access-log").status_code == 403
         assert who["arjun"]("POST", f"/family/code/{pid}").status_code == 403
         assert who["arjun"]("DELETE", f"/family/members/{pid}").status_code == 403
@@ -50,7 +50,7 @@ def test_add_child_rules(who):
 def test_link_adult_needs_their_code_and_can_be_withdrawn(who, ids):
     link = {"patient_id": ids["fatima"], "code": "123456", "relationship": "Sibling"}
     assert who["arjun"]("POST", "/family/link", link).status_code == 403
-    visit = who["fatima"]("POST", f"/records/patients/{ids['fatima']}/visit-code").json()["code"]
+    visit = who["fatima"]("POST", f"/records/patients/{ids['fatima']}/visit-code", {"consent": True}).json()["code"]
     assert who["arjun"]("POST", "/family/link", {**link, "code": visit}).status_code == 403  # a visit code is not family consent
     code = who["fatima"]("POST", f"/family/code/{ids['fatima']}").json()["code"]
     assert who["arjun"]("POST", "/family/link", {**link, "code": code}).status_code == 201

@@ -4,7 +4,7 @@ from fastapi import HTTPException
 from app.database import db, next_id, now
 from plugins.assistant import curo, safety
 from plugins.audit.service import log
-from plugins.records.access import authorize_record, can_act_for, has_treated, people_for, treating_doctors
+from plugins.records.access import authorize_record, can_act_for, people_for, treating_doctors
 
 MEDICAL = "Medical question"
 PLACEHOLDER = "[Write your advice here]"
@@ -66,7 +66,7 @@ def can_open(user: dict, ticket: dict) -> bool:
     if user["role"] == "patient":
         return can_act_for(user, ticket["patient_id"])
     if user["role"] == "doctor":
-        return ticket["queue"] == "doctor" and ticket["doctor_id"] == str(user["_id"]) and has_treated(user, ticket["patient_id"])
+        return ticket["queue"] == "doctor" and ticket["doctor_id"] == str(user["_id"])  # the patient sent it to them
     return ticket["queue"] == "support"  # support and admin never see doctor conversations
 
 

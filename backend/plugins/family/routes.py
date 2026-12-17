@@ -113,7 +113,7 @@ def family_code(patient_id: str, user: dict = Depends(patient_only)):
         raise HTTPException(403, "Only this person can share their own record.")
     rate_limit(f"code:{user['_id']}", 10, 60)
     log(user, "created family code", patient_id=patient_id)
-    return create_code(patient_id, "family")
+    return create_code(patient_id, "family", user)
 
 
 @router.post("/link", status_code=201)

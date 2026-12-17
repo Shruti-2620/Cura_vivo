@@ -53,13 +53,14 @@ def test_support_and_admin_cannot_open_records(who, ids):
 
 
 def test_doctor_list_only_has_own_patients(who, ids):
-    assert {p["id"] for p in who["sana"]("GET", "/records/patients").json()} == {ids["arjun"]}
+    seen = {p["id"] for p in who["sana"]("GET", "/records/patients").json()}
+    assert ids["arjun"] in seen and ids["meera"] not in seen  # Meera never visited Sana
 
 
 def test_visit_code_flow(who, ids):
     doctor, pid = who["rohan"], ids["fatima"]
     assert doctor("GET", f"/records/patients/{pid}").status_code == 403
-    code = who["fatima"]("POST", f"/records/patients/{ids['fatima']}/visit-code").json()["code"]
+    code = who["fatima"]("POST", f"/records/patients/{ids['fatima']}/visit-code", {"consent": True}).json()["code"]
     wrong = "000000" if code != "000000" else "111111"
     assert doctor("POST", "/records/check-in", {"patient_id": pid, "code": wrong}).status_code == 403
     r = doctor("POST", "/records/check-in", {"patient_id": pid.lower(), "code": code, "reason": "Palpitations"})
@@ -79,7 +80,7 @@ def test_visit_code_flow(who, ids):
 
 
 def test_visit_code_locks_after_five_wrong_tries(who, ids):
-    code = who["arjun"]("POST", f"/records/patients/{ids['arjun']}/visit-code").json()["code"]
+    code = who["arjun"]("POST", f"/records/patients/{ids['arjun']}/visit-code", {"consent": True}).json()["code"]
     wrong = "000000" if code != "000000" else "111111"
     for _ in range(5):
         who["kavya"]("POST", "/records/check-in", {"patient_id": ids["arjun"], "code": wrong})

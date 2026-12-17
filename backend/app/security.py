@@ -1,4 +1,5 @@
 """Password hashing, JWT, rate limiting and role checks (adapted from app/auth/security.py)."""
+import secrets
 import threading
 import time
 from datetime import timedelta
@@ -34,24 +35,27 @@ def verify_password(password: str, hashed: str | None) -> bool:
 
 
 def create_access_token(user: dict) -> str:
+    """Each sign-in gets its own id, so every logged action can be traced back to one login."""
+    user["_session"] = "S-" + secrets.token_hex(4).upper()
     return jwt.encode(
-        {"sub": str(user["_id"]), "iat": now(), "exp": now() + timedelta(hours=TOKEN_HOURS)},
+        {"sub": str(user["_id"]), "sid": user["_session"], "iat": now(), "exp": now() + timedelta(hours=TOKEN_HOURS)},
         config.JWT_SECRET_KEY, algorithm=ALGORITHM,
     )
 
 
-def get_current_user(authorization: str = Header(default="")) -> dict:
+def get_current_user(request: Request, authorization: str = Header(default="")) -> dict:
     scheme, _, token = authorization.partition(" ")
     if scheme.lower() != "bearer" or not token:
         raise HTTPException(401, "Please sign in.")
     try:
-        sub = jwt.decode(token, config.JWT_SECRET_KEY, algorithms=[ALGORITHM])["sub"]
-        user = db.users.find_one({"_id": ObjectId(sub)})
+        claims = jwt.decode(token, config.JWT_SECRET_KEY, algorithms=[ALGORITHM])
+        user = db.users.find_one({"_id": ObjectId(claims["sub"])})
     except (jwt.PyJWTError, KeyError, InvalidId):
         raise HTTPException(401, "Your session has expired. Please sign in again.")
     # Role and status come from the database, never from the token
     if not user or not user.get("active", True):
         raise HTTPException(401, "This account is not active.")
+    user["_session"], user["_ip"] = claims.get("sid", ""), client_ip(request)
     return user
 
 

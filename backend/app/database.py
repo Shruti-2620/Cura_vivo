@@ -39,6 +39,7 @@ def ensure_indexes() -> None:
     db.auditlogs.create_index([("at", DESCENDING)])
     db.auditlogs.create_index("patient_id")
     db.chatsessions.create_index("user_id", unique=True)
+    db.consents.create_index([("patient_id", ASCENDING), ("doctor_id", ASCENDING), ("status", ASCENDING)])
     db.codes.create_index([("patient_id", ASCENDING), ("purpose", ASCENDING)], unique=True)
     db.codes.create_index("expires_at", expireAfterSeconds=0)
     db.faqs.create_index(

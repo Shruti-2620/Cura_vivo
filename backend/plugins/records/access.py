@@ -3,11 +3,15 @@ from fastapi import HTTPException
 
 from app.database import db
 from plugins.audit.service import log
+from plugins.records.consent import has_consent
 
-DENIED = "You can only open records of patients who have visited you."
+DENIED = "You can only open records of patients who have visited you and given consent."
 
 
 def has_treated(doctor: dict, patient_id: str) -> bool:
+    """A real visit is needed, and so is consent that has not been withdrawn."""
+    if not has_consent(doctor["_id"], patient_id):
+        return False
     return db.visits.find_one({"patient_id": patient_id, "doctor_id": doctor["_id"]}, {"_id": 1}) is not None
 
 
@@ -42,10 +46,11 @@ def authorize_record(user: dict, patient_id: str) -> dict:
 
 
 def treating_doctors(patient_id: str) -> list[dict]:
-    """Doctors the patient has visited, most recent first."""
+    """Doctors the patient has visited and still consents to, most recent first."""
     seen: dict = {}
     for v in db.visits.find({"patient_id": patient_id}).sort("date", -1):
         seen.setdefault(str(v["doctor_id"]), {
             "id": str(v["doctor_id"]), "name": v["doctor_name"], "specialty": v.get("specialty", ""), "last_visit": v["date"]})
     active = {str(u["_id"]) for u in db.users.find({"role": "doctor", "active": True}, {"_id": 1})}
-    return [d for k, d in seen.items() if k in active]
+    agreed = {str(c["doctor_id"]) for c in db.consents.find({"patient_id": patient_id, "status": "active"}, {"doctor_id": 1})}
+    return [d for k, d in seen.items() if k in active and k in agreed]
