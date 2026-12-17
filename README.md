@@ -10,6 +10,8 @@ Built for two hackathon problem statements, joined by one patient identity:
 | Doctors add visit notes and prescriptions as text | Doctor, patient page |
 | Patients see their history as a timeline | My history |
 | Only doctors the patient has visited can view records | `backend/plugins/records/access.py` |
+| **New**: patient consent before a doctor's first read | Get visit code, then "I agree"; `backend/plugins/records/consent.py` |
+| **New**: every access logged for accountability | Patient home, "Who opened your record"; Admin, Audit log |
 | **8B Reply and Resolution Assistant**: 10+ FAQ answers | 15 seeded, edited under Help articles |
 | Agent drafts a reply for each ticket | `backend/plugins/assistant/curo.py` |
 | Staff can edit and send the reply | Support, ticket page |
@@ -81,27 +83,28 @@ backend\.venv\Scripts\python.exe backend\seed.py --reset
 ```
 React (Next.js, static build)  ->  Python FastAPI  ->  MongoDB
                                         |
-                                        +-> Hugging Face Inference Providers (drafts and chat)
+                                        +-> Groq or Hugging Face, open models (drafts and chat)
 ```
 
 FastAPI serves the built website too, so there is one process and one address.
 
 **Reused from the provided code.** From the agent platform: the plugin structure, JWT login, the OpenAI-style client, the tool-calling loop, the approval step, the chat session endpoints and the chat page. `/chat/ensure` and `/chat/regenerate`, which that page called but its API never had, now exist. FAQ topics and the support form fields came from the marketing site. Google, cron, Docker and the vector database were left out.
 
-**MongoDB collections:** `users`, `patients`, `visits`, `families`, `family_members`, `guardianships`, `tickets`, `faqs`, `chatsessions`, `codes`, `auditlogs`.
+**MongoDB collections:** `users`, `patients`, `visits`, `consents`, `families`, `family_members`, `guardianships`, `tickets`, `faqs`, `chatsessions`, `codes`, `auditlogs`.
 
 ### Who can open what (checked in the API, not just hidden on screen)
 
 | | Own record | Family record | Other patients | Support tickets | Doctor questions |
 |---|---|---|---|---|---|
 | Patient | Yes | Only with an active link | No | Own and linked family | Own and linked family |
-| Doctor | | | Only after a visit | No | Only those sent to them |
+| Doctor | | | Only after a visit and with consent | No | Only those sent to them |
 | Support, admin | | | No | Yes | No |
 
-- A first visit needs a 6-digit code from the patient. It works once, for 15 minutes, and locks after 5 wrong tries.
+- **Consent comes first.** The patient (or a child's guardian) reads and ticks an agreement before a 6-digit visit code appears. The code works once, for 15 minutes, and locks after 5 wrong tries. The agreement is saved with the wording, the doctor, who agreed and when.
+- The patient can stop a doctor's access at any time. It works on the doctor's next request. The doctor can still finish the note for a visit that already happened.
 - Being family gives no access by itself. An adult shares a one-time family code and can withdraw access. A parent adds a child under 18 by declaring guardianship, which only ever creates a new, empty record.
 - Signed visit notes cannot be changed, only added to.
-- Every view and every refusal is logged, and patients can read the log for their own record.
+- **Every access is logged**: who, when, what, the sign-in number and the IP address. Refusals, failed sign-ins and sign-outs are logged too. If the log cannot be written, the record is not shown. The app has no way to edit or delete log entries. Patients can read the log for their own record.
 
 ### What the AI provider sees
 
