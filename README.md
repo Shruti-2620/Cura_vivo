@@ -34,7 +34,11 @@ Open http://localhost:8000. If PowerShell blocks the scripts, run `powershell -E
 ### Turn on the AI
 
 1. Create a token at https://huggingface.co/settings/tokens with the permission **Make calls to Inference Providers**.
-2. Put it in `backend/.env` as `HF_TOKEN=...` and restart.
+2. Run this, paste the token and press Enter. It is tested, then saved in `backend/.env`. Then restart CURA.
+
+```powershell
+backend\.venv\Scripts\python.exe backend\set_token.py
+```
 
 Without a token everything still works: Curo and the drafts use the help articles and plain rules, and the screen says so.
 
