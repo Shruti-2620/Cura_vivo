@@ -46,7 +46,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     (async () => {
       try {
-        if (localStorage.getItem("access_token")) {
+        if (sessionStorage.getItem("access_token")) {
           setPersonId(sessionStorage.getItem("person") || "");
           await enter(await apiRequest<User>("/auth/me"));
         }
@@ -58,7 +58,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [enter]);
 
   const login = async (token: string, u: User) => {
-    localStorage.setItem("access_token", token);
+    sessionStorage.setItem("access_token", token);
     sessionStorage.removeItem("person");
     setPersonId("");
     await enter(u);

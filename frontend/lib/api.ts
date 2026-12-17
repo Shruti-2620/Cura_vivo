@@ -12,15 +12,15 @@ export class ApiError extends Error {
   }
 }
 
-/** Clear stored auth and send the user to login. */
-export function clearAuthAndRedirectToLogin() {
-  localStorage.removeItem("access_token");
+/** Clear this tab's login and go to the login page. The login lives in sessionStorage, so two tabs can hold two accounts. */
+export function clearAuthAndRedirectToLogin(expired = false) {
+  sessionStorage.removeItem("access_token");
   sessionStorage.removeItem("person");
-  if (!window.location.pathname.startsWith("/login")) window.location.assign("/login/");
+  if (!window.location.pathname.startsWith("/login")) window.location.assign(expired ? "/login/?expired=1" : "/login/");
 }
 
 export async function apiRequest<T = any>(endpoint: string, method = "GET", body?: unknown): Promise<T> {
-  const token = localStorage.getItem("access_token");
+  const token = sessionStorage.getItem("access_token");
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}/api/v1${endpoint}`, {
@@ -36,7 +36,7 @@ export async function apiRequest<T = any>(endpoint: string, method = "GET", body
   }
   const data = response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok) {
-    if (response.status === 401 && token) clearAuthAndRedirectToLogin();
+    if (response.status === 401 && !endpoint.startsWith("/auth/login")) clearAuthAndRedirectToLogin(true);
     throw new ApiError(typeof data?.detail === "string" ? data.detail : "Something went wrong. Please try again.", response.status);
   }
   return data as T;

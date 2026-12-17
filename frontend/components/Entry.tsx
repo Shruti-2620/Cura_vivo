@@ -20,6 +20,9 @@ export default function Entry({ mode }: { mode: "login" | "register" }) {
   const isNew = mode === "register";
 
   useEffect(() => {
+    if (window.location.search.includes("expired")) setError("You were signed out. Please sign in again to carry on.");
+  }, []);
+  useEffect(() => {
     if (!isNew) apiRequest<Demo>("/auth/demo").then(setDemo).catch(() => {});
   }, [isNew]);
 

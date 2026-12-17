@@ -3,8 +3,11 @@
   python seed.py           only if the database is empty
   python seed.py --reset   delete everything in the CURA database first
 """
+import hashlib
 import sys
 from datetime import date, timedelta
+
+from bson import ObjectId
 
 from app import config
 from app.database import client, db, ensure_indexes, next_id, now
@@ -35,6 +38,11 @@ FAQS = [
 ]
 
 
+def fixed_id(email: str) -> ObjectId:
+    """The same id after every reset, so a browser that is signed in stays signed in."""
+    return ObjectId(hashlib.sha256(email.encode()).digest()[:12])
+
+
 def visit(patient: dict, doctor: dict, days: int, reason: str, notes: str, rx: str = "", addendum: str = "") -> None:
     at = now() - timedelta(days=days, hours=3)
     db.visits.insert_one({
@@ -54,7 +62,7 @@ def run() -> None:
     ensure_indexes()
 
     def staff(name, email, role, specialty="", clinic=""):
-        row = {"name": name, "email": email, "password": hash_password(PASSWORD), "role": role, "specialty": specialty,
+        row = {"_id": fixed_id(email), "name": name, "email": email, "password": hash_password(PASSWORD), "role": role, "specialty": specialty,
                "clinic": clinic, "active": True, "created_at": now()}
         db.users.insert_one(row)
         return row
@@ -66,11 +74,11 @@ def run() -> None:
     staff("Tara Joshi", "tara@cura.demo", "support")
     staff("Isha Kulkarni", "admin@cura.demo", "admin")
 
-    meera = create_patient("Meera Nair", "meera@cura.demo", PASSWORD, "1988-04-12", "+91 90000 00001", gender="Female", blood_group="B+",
+    meera = create_patient("Meera Nair", "meera@cura.demo", PASSWORD, "1988-04-12", "+91 90000 00001", user_id=fixed_id("meera@cura.demo"), gender="Female", blood_group="B+",
                            allergies="Penicillin", conditions="High blood pressure", emergency_contact="Vivek Nair, +91 90000 00002")
-    arjun = create_patient("Arjun Shetty", "arjun@cura.demo", PASSWORD, "1995-11-03", "+91 90000 00003", gender="Male", blood_group="O+",
+    arjun = create_patient("Arjun Shetty", "arjun@cura.demo", PASSWORD, "1995-11-03", "+91 90000 00003", user_id=fixed_id("arjun@cura.demo"), gender="Male", blood_group="O+",
                            allergies="None known", conditions="Seasonal allergies", emergency_contact="Latha Shetty, +91 90000 00004")
-    create_patient("Fatima Khan", "fatima@cura.demo", PASSWORD, "2001-07-21", "+91 90000 00005", gender="Female")
+    create_patient("Fatima Khan", "fatima@cura.demo", PASSWORD, "2001-07-21", "+91 90000 00005", user_id=fixed_id("fatima@cura.demo"), gender="Female")
 
     visit(meera, kavya, 412, "Headaches and tiredness", "Headaches for three weeks, worse in the evening. BP 148/94 on two readings. No vision changes. Advised less salt and 30 minutes of walking a day.",
           "Amlodipine 5 mg, one tablet every morning, 30 days")
@@ -88,7 +96,7 @@ def run() -> None:
     child = date.today().replace(day=1)
     aarav = create_dependent(meera, "Aarav Nair", child.replace(year=child.year - 8), "Son", gender="Male", blood_group="B+", allergies="Peanuts")
     diya = create_dependent(meera, "Diya Nair", child.replace(year=child.year - 4), "Daughter", gender="Female", blood_group="O+")
-    lakshmi = create_patient("Lakshmi Nair", "lakshmi@cura.demo", PASSWORD, "1957-02-18", "+91 90000 00006", gender="Female", blood_group="B+",
+    lakshmi = create_patient("Lakshmi Nair", "lakshmi@cura.demo", PASSWORD, "1957-02-18", "+91 90000 00006", user_id=fixed_id("lakshmi@cura.demo"), gender="Female", blood_group="B+",
                              allergies="None known", conditions="Type 2 diabetes", emergency_contact="Meera Nair, +91 90000 00001")
     join_family(meera, lakshmi["patient_id"], "Mother", "shared code")
     aarav_p, diya_p = ({"patient_id": pid, "name": n, "_id": meera["_id"], "agreed_by": "Meera Nair"} for pid, n in ((aarav, "Aarav Nair"), (diya, "Diya Nair")))

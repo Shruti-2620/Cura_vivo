@@ -1,5 +1,6 @@
 from datetime import date
 
+from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, EmailStr, Field
 from pymongo.errors import DuplicateKeyError
@@ -31,10 +32,10 @@ def public(user: dict) -> dict:
     return {"id": str(user["_id"]), **{k: user.get(k) for k in keys}}
 
 
-def create_patient(name: str, email: str, password: str, dob: str, phone: str = "", **extra) -> dict:
+def create_patient(name: str, email: str, password: str, dob: str, phone: str = "", user_id: ObjectId | None = None, **extra) -> dict:
     """Patients get one identity that records, tickets and Curo all share."""
     pid = next_id("CURA")
-    user = {"name": name, "email": email.lower(), "password": hash_password(password), "role": "patient",
+    user = {"_id": user_id or ObjectId(), "name": name, "email": email.lower(), "password": hash_password(password), "role": "patient",
             "active": True, "patient_id": pid, "created_at": now()}
     try:
         db.users.insert_one(user)
