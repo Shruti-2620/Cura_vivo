@@ -67,10 +67,23 @@ def health():
 
 load_plugins(app)
 
+
+class Frontend(StaticFiles):
+    """Next.js asks for __next.a.b.txt, but an export built on Windows stores it as __next.a/b.txt."""
+
+    def lookup_path(self, path: str):
+        found = super().lookup_path(path)
+        folder, _, name = path.replace("\\", "/").rpartition("/")
+        if found[1] is None and name.startswith("__next.") and name.endswith(".txt"):
+            parts = name.removesuffix(".txt").split(".")
+            return super().lookup_path("/".join(filter(None, [folder, ".".join(parts[:2]), *parts[2:]])) + ".txt")
+        return found
+
+
 # The built React app is served from the same port, so a demo needs one process
 FRONTEND = config.BASE.parent / "frontend" / "out"
 if FRONTEND.is_dir():
-    app.mount("/", StaticFiles(directory=FRONTEND, html=True), name="frontend")
+    app.mount("/", Frontend(directory=FRONTEND, html=True), name="frontend")
 
 if __name__ == "__main__":
     import uvicorn
