@@ -11,7 +11,7 @@ from app.security import get_current_user, rate_limit, require
 from plugins.assistant import safety
 from plugins.audit.service import log
 from plugins.knowledge.service import CATEGORIES, good, search
-from plugins.records.access import treating_doctors
+from plugins.records.access import authorize_record, treating_doctors
 from plugins.tickets.service import MEDICAL, PLACEHOLDER, can_open, create_ticket, event, make_draft, scope
 
 router = APIRouter(prefix="/api/v1/tickets", tags=["tickets"])
@@ -32,6 +32,7 @@ class NewTicket(Trimmed):
     description: str = Field(min_length=5, max_length=3000)
     category: Literal[tuple(CATEGORIES + [MEDICAL])]
     doctor_id: str = Field(default="", max_length=40)
+    patient_id: str = Field(default="", max_length=20)  # a family member, or empty for yourself
 
 
 class Body(Trimmed):
@@ -58,15 +59,18 @@ def load(ticket_id: str, user: dict) -> dict:
 def view(ticket: dict, user: dict) -> dict:
     if user["role"] == "patient":
         # Drafts are internal until a person sends them
-        ticket = {k: v for k, v in ticket.items() if k not in ("draft", "medical")}
+        ticket = {k: v for k, v in ticket.items() if k not in ("draft", "medical", "raised_by")}
         ticket["messages"] = [{k: v for k, v in m.items() if not k.startswith("draft_")} for m in ticket["messages"]]
     return out(ticket)
 
 
 @router.get("")
-def list_tickets(status: Status | None = None, category: str = "", q: str = "", mine: bool = False,
+def list_tickets(status: Status | None = None, category: str = "", q: str = "", mine: bool = False, patient_id: str = "",
                  user: dict = Depends(get_current_user)):
     base = scope(user)
+    if patient_id:
+        # $and keeps the access scope in force whatever id is asked for
+        base = {"$and": [base, {"patient_id": patient_id}]}
     counts = {s: db.tickets.count_documents({**base, "status": s}) for s in STATUSES}
     query = dict(base)
     if status:
@@ -78,7 +82,7 @@ def list_tickets(status: Status | None = None, category: str = "", q: str = "", 
     if q.strip():
         rx = {"$regex": re.escape(q.strip()[:80]), "$options": "i"}
         query["$or"] = [{f: rx} for f in ("_id", "subject", "patient_name", "patient_id")]
-    fields = {"messages": 0, "events": 0, "draft": 0, "medical": 0}
+    fields = {"messages": 0, "events": 0, "draft": 0, "medical": 0, "raised_by": 0}
     rows = list(db.tickets.find(query, fields).sort("updated_at", -1).limit(200))
     return out({"tickets": rows, "counts": counts})
 
@@ -93,15 +97,17 @@ def check_before_sending(body: dict, user: dict = Depends(require("patient"))):
     """While a patient types: help articles that may already solve it, and safety hints.
     A POST, so health questions never end up in URLs or access logs."""
     q = str(body.get("text", ""))[:1500]
+    patient = authorize_record(user, str(body.get("patient_id") or user["patient_id"]))
     medical, emergency = safety.is_clinical(q), safety.is_emergency(q)
     return out({"faqs": [] if medical or emergency else good(search(q, 2)), "medical": medical or emergency,
-                "emergency": emergency, "doctors": treating_doctors(user["patient_id"])})
+                "emergency": emergency, "doctors": treating_doctors(patient["_id"])})
 
 
 @router.post("", status_code=201)
 def new_ticket(body: NewTicket, tasks: BackgroundTasks, user: dict = Depends(require("patient"))):
     rate_limit(f"ticket:{user['_id']}", 10, 60)
-    ticket = create_ticket(user, body.subject, body.description, body.category, doctor_id=body.doctor_id)
+    ticket = create_ticket(user, body.subject, body.description, body.category, doctor_id=body.doctor_id,
+                           patient_id=body.patient_id)
     tasks.add_task(make_draft, ticket["_id"])
     return view(ticket, user)
 

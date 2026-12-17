@@ -24,7 +24,7 @@ _ADVICE = re.compile(
     r"what (medicine|medication|tablet|drug)s? (should|can|do) i|(am|is) (i|it) (serious|pregnant|contagious)|"
     r"getting worse|feel(ing)? (worse|unwell|sick|weak|ill)|allergic reaction|reaction to", re.I)
 _HAVE = re.compile(
-    rf"\b(i have|i've|i am|i'm|im|i got|i feel|i keep|having|my|suffering|experiencing|getting)\b.{{0,40}}\b({_SYMPTOM})\b", re.I)
+    rf"\b(have|has|had|i've|'s got|am|i'm|im|is|got|feels?|keeps?|having|my|his|her|suffering|experiencing|getting)\b.{{0,40}}\b({_SYMPTOM})\b", re.I)
 # "show me my headache prescription" is a records request, not a medical question
 _RECORDS = re.compile(r"\b(show|see|find|view|open|get|download|where|locate|list|last|previous|old|access)\b.{0,50}"
                       r"\b(prescriptions?|records?|reports?|visits?|history|notes)\b", re.I)
@@ -41,11 +41,11 @@ def is_clinical(text: str) -> bool:
     return bool(_HAVE.search(text)) and not _RECORDS.search(text)
 
 
-def scrub(text: str, patient: dict | None) -> str:
+def scrub(text: str, people: list[dict]) -> str:
     """Remove direct identifiers before text leaves our server."""
     text = re.sub(r"[\w.+-]+@[\w-]+\.[\w.-]+", "[email]", text or "")
     text = re.sub(r"\b(CURA|TKT|VST)-\d+\b", "[id]", text, flags=re.I)
     text = re.sub(r"\+?\d[\d\s().-]{7,}\d", "[number]", text)
-    for part in re.findall(r"\w{3,}", (patient or {}).get("name", "")):
+    for part in re.findall(r"\w{3,}", " ".join(p["name"] for p in people)):
         text = re.sub(rf"\b{re.escape(part)}\b", "[name]", text, flags=re.I)
     return text

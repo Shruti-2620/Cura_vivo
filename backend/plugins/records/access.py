@@ -11,13 +11,29 @@ def has_treated(doctor: dict, patient_id: str) -> bool:
     return db.visits.find_one({"patient_id": patient_id, "doctor_id": doctor["_id"]}, {"_id": 1}) is not None
 
 
+def is_guardian(user: dict, patient_id: str) -> bool:
+    return db.guardianships.find_one({"guardian_id": user["_id"], "patient_id": patient_id, "status": "active"}, {"_id": 1}) is not None
+
+
+def can_act_for(user: dict, patient_id: str) -> bool:
+    """A patient acts for themselves and for family members with an active link."""
+    return user["role"] == "patient" and (user["patient_id"] == patient_id or is_guardian(user, patient_id))
+
+
+def people_for(user: dict) -> list[dict]:
+    """The signed-in patient first, then every family member with an active link."""
+    links = {g["patient_id"]: g["relationship"] for g in db.guardianships.find({"guardian_id": user["_id"], "status": "active"}).sort("since", 1)}
+    rows = {p["_id"]: p for p in db.patients.find({"_id": {"$in": [user["patient_id"], *links]}})}
+    me = {**rows[user["patient_id"]], "relationship": "Me"}
+    return [me] + [{**rows[pid], "relationship": rel} for pid, rel in links.items() if pid in rows]
+
+
 def authorize_record(user: dict, patient_id: str) -> dict:
     """Return the patient if allowed, otherwise audit the attempt and raise 403.
 
     An unknown patient id gives the same 403, so ids cannot be probed.
     """
-    allowed = (user["role"] == "patient" and user.get("patient_id") == patient_id) or (
-        user["role"] == "doctor" and has_treated(user, patient_id))
+    allowed = can_act_for(user, patient_id) or (user["role"] == "doctor" and has_treated(user, patient_id))
     patient = db.patients.find_one({"_id": patient_id}) if allowed else None
     if not patient:
         log(user, "tried to open record", patient_id=patient_id, allowed=False)

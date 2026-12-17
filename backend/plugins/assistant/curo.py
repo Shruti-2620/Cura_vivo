@@ -8,7 +8,7 @@ import json
 import logging
 import re
 
-from plugins.assistant import llm, safety
+from plugins.assistant import family, llm, safety
 from plugins.assistant.tools import TOOLS, Turn
 from plugins.knowledge import service as knowledge
 
@@ -16,11 +16,11 @@ logger = logging.getLogger("cura.curo")
 MAX_STEPS = 4
 HISTORY = 12
 
-SYSTEM = """You are Curo, the assistant inside CURA, a hospital patient app in India. You talk to one signed-in patient.
+SYSTEM = """You are Curo, the assistant inside CURA, a hospital patient app in India. You talk to one signed-in patient, who may also look after family members.
 
 Rules:
 - Answer questions about the hospital or app only from search_faqs results. If nothing covers it, say so and offer a support ticket.
-- To show prescriptions or visits, call the matching tool. You never see their contents, so never describe, guess or invent them.
+- To show prescriptions, visits or ticket status, call the matching tool. The server already knows which family member is meant. You never see their contents, so never describe, guess or invent them.
 - Never diagnose, interpret results, or advise on symptoms, medicines or doses. Call ask_my_doctor instead.
 - Tickets and doctor messages are drafts until the patient presses send. Never say one was sent.
 - Never invent appointments, visits, phone numbers, prices or times.
@@ -42,38 +42,49 @@ def _history(messages: list[dict]) -> list[dict]:
     return [{"role": m["role"], "content": m["content"]} for m in rows[-HISTORY:]]
 
 
-def respond(user: dict, patient: dict, history: list[dict], message: str) -> dict:
-    """Produce one reply. history excludes the new message."""
-    turn = Turn(user=user, message=message)
-    base = {"role": "assistant", "cards": [], "sources": [], "action": None}
+def respond(user: dict, people: list[dict], history: list[dict], message: str, selected: str = "") -> dict:
+    """Produce one reply. people is everyone this user may act for; history excludes the new message."""
+    who = family.resolve(people, message, history, selected)
+    first = who.subject["name"].split()[0]
+    base = {"role": "assistant", "cards": [], "sources": [], "action": None, "person": who.subject["name"], "person_id": who.subject["_id"]}
+
+    def new_turn() -> Turn:
+        return Turn(user=user, message=message, subject=who.subject, people=[p["_id"] for p in people], named=who.named)
+
+    turn = new_turn()
 
     if safety.is_emergency(message):
         return {**base, "content": safety.EMERGENCY_REPLY, "mode": "safety", "emergency": True, "private": True}
 
+    if who.question and (safety.is_clinical(message) or family.PERSONAL.search(message)):
+        return {**base, "content": who.question, "mode": "family", "followups": who.options, "private": True}
+
     if safety.is_clinical(message):
         TOOLS["ask_my_doctor"].execute(turn)
-        text = ("That is a question for a doctor, so I won't guess. I can send it to a doctor who has treated you. "
+        text = ("That is a question for a doctor, so I won't guess. I can send it to a doctor who has treated "
+                f"{'you' if who.subject['relationship'] == 'Me' else first}. "
                 "Check the message below and press send." if turn.action else
-                "That is a question for a doctor, so I won't guess. You have no visits on CURA yet, so please book a visit "
+                "That is a question for a doctor, so I won't guess. "
+                f"{'You have' if who.subject['relationship'] == 'Me' else first + ' has'} no visits on CURA yet, so please book a visit "
                 "first. After that you can message your doctor from here. If it gets worse, call 112.")
         return {**base, "content": text, "action": turn.action, "mode": "safety", "private": True}
 
     model = None
     try:
-        text, model = _model_loop(turn, patient, history)
+        text, model = _model_loop(turn, people, history)
         mode = "ai"
     except llm.AIUnavailable as exc:
-        turn = Turn(user=user, message=message)  # drop anything from a half-finished loop
+        turn = new_turn()  # drop anything from a half-finished loop
         text, mode = _rules(turn), "offline"
         logger.info("Curo used rules: %s", exc.reason)
     return {**base, "content": text, "cards": turn.cards, "sources": turn.sources, "action": turn.action,
             "mode": mode, "model": model}
 
 
-def _model_loop(turn: Turn, patient: dict, history: list[dict]) -> tuple[str, str]:
+def _model_loop(turn: Turn, people: list[dict], history: list[dict]) -> tuple[str, str]:
     messages = [{"role": "system", "content": SYSTEM}]
-    messages += [{**m, "content": safety.scrub(m["content"], patient)} for m in _history(history)]
-    messages.append({"role": "user", "content": safety.scrub(turn.message, patient)})
+    messages += [{**m, "content": safety.scrub(m["content"], people)} for m in _history(history)]
+    messages.append({"role": "user", "content": safety.scrub(turn.message, people)})
     schemas = [t.get_openai_schema() for t in TOOLS.values()]
     for step in range(MAX_STEPS):
         # The last step gets no tools, so the loop always ends in words
@@ -103,6 +114,19 @@ def _run(turn: Turn, call: dict) -> str:
 def _rules(turn: Turn) -> str:
     """Offline mode: intent rules plus FAQ search."""
     text = turn.message.lower()
+    mine = turn.subject["relationship"] == "Me"
+    first = turn.subject["name"].split()[0]
+    whose = "your" if mine else f"{first}'s"
+
+    def none(result: str) -> str:
+        return result.replace("The patient has", "You have" if mine else f"{first} has")
+
+    if re.search(r"\btkt-\d+\b", text) or (
+            re.search(r"\btickets?\b", text) and re.search(r"\b(status|track|update|reply|replied|where|show|see|view|my|check|progress)\b", text)
+            and not re.search(r"\b(raise|create|new|make|file|how)\b", text)):
+        res = TOOLS["show_ticket_status"].execute(turn)
+        return "Here is the live status." if turn.cards else (
+            "I can't find that ticket in your account." if res.startswith("No such") else none(res))
     if re.search(r"\b(ticket|complain\w*|human|real person|agent|support team|talk to (someone|a person))\b", text) \
             and not re.search(r"\b(status|view|see|track|how)\b", text):
         TOOLS["create_support_ticket"].execute(turn, subject=_title(turn.message), category=guess_category(text))
@@ -111,10 +135,10 @@ def _rules(turn: Turn) -> str:
     wants = re.search(r"\b(show|see|find|view|open|get|last|latest|previous|old|list|give|where|my)\b", text)
     if re.search(r"prescri|medicines?\b|medication", text) and wants and not re.search(r"\b(who|refill|share|delete|how)\b", text):
         res = TOOLS["show_my_prescriptions"].execute(turn)
-        return "Here are the prescriptions your doctors have saved." if turn.cards else res.replace("The patient has", "You have")
+        return f"Here are {whose} saved prescriptions." if turn.cards else none(res)
     if re.search(r"\b(visits?|history|timeline)\b", text) and wants and not asks_how:
         res = TOOLS["show_my_visits"].execute(turn)
-        return "Here are your visits, newest first." if turn.cards else res.replace("The patient has", "You have")
+        return f"Here are {whose} visits, newest first." if turn.cards else none(res)
     rows = knowledge.good(knowledge.search(turn.message))
     if rows:
         turn.sources = [{"id": rows[0]["_id"], "title": rows[0]["question"]}]
@@ -141,9 +165,8 @@ def guess_category(text: str) -> str:
     return "General"
 
 
-def draft_reply(ticket: dict, patient: dict) -> dict:
+def draft_reply(ticket: dict, first: str) -> dict:
     """Draft a support reply for staff. Uses help articles and the ticket only, never the medical record."""
-    first = patient["name"].split()[0]
     asked = [m["body"] for m in ticket["messages"] if m["from"] == "patient"]
     faqs = knowledge.good(knowledge.search(f"{ticket['subject']}\n{asked[-1] if asked else ticket['description']}"))
     draft = {"sources": [{"id": f["_id"], "title": f["question"]} for f in faqs]}
@@ -159,7 +182,8 @@ def draft_reply(ticket: dict, patient: dict) -> dict:
     prompt = (f"HELP ARTICLES\n{articles}\n\nTICKET\nCategory: {ticket['category']}\nSubject: {ticket['subject']}\n"
               f"Message: {ticket['description']}\n{talk}")
     try:
-        res = llm.complete([{"role": "system", "content": DRAFT_SYSTEM}, {"role": "user", "content": safety.scrub(prompt, patient)}])
+        res = llm.complete([{"role": "system", "content": DRAFT_SYSTEM}, {"role": "user", "content": 
+            safety.scrub(prompt, [{"name": ticket["patient_name"]}, {"name": ticket["raised_by_name"]}])}])
         return {**draft, "body": res["content"].replace("[name]", first), "mode": "ai", "model": res["model"], "note": ""}
     except llm.AIUnavailable as exc:
         body = faqs[0]["answer"] + "\n\nIf this does not solve it, reply here and we will pick it up." if faqs else (

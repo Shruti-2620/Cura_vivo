@@ -1,20 +1,16 @@
 """Digital Health Records: profiles, visits, notes, prescriptions, timeline."""
-import hashlib
-import hmac
-import secrets
-from datetime import date, timedelta
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
-from app import config
 from app.database import db, next_id, now, out
 from app.security import get_current_user, rate_limit, require
 from plugins.audit.service import log
 from plugins.records.access import authorize_record, has_treated, treating_doctors
+from plugins.records.codes import create_code, use_code
 
 router = APIRouter(prefix="/api/v1/records", tags=["records"])
-CODE_MINUTES = 15
 
 
 class Profile(BaseModel):
@@ -60,13 +56,13 @@ class Addendum(BaseModel):
     text: str = Field(min_length=3, max_length=2000)
 
 
-def code_hash(patient_id: str, code: str) -> str:
-    return hmac.new(config.JWT_SECRET_KEY.encode(), f"{patient_id}:{code}".encode(), hashlib.sha256).hexdigest()
-
-
 def record(patient: dict) -> dict:
     visits = list(db.visits.find({"patient_id": patient["_id"]}).sort("date", -1))
-    return out({"patient": {k: v for k, v in patient.items() if k != "user_id"}, "visits": visits})
+    links = [g["guardian_id"] for g in db.guardianships.find({"patient_id": patient["_id"], "status": "active"})]
+    guardians = [u["name"] for u in db.users.find({"_id": {"$in": links}}, {"name": 1})]
+    shown = {k: v for k, v in patient.items() if k not in ("user_id", "created_by")}
+    return out({"patient": {**shown, "has_login": bool(patient["user_id"])}, "visits": visits,
+                "doctors": treating_doctors(patient["_id"]), "guardians": guardians})
 
 
 def open_visit(doctor: dict, patient: dict, reason: str) -> dict:
@@ -81,43 +77,40 @@ def open_visit(doctor: dict, patient: dict, reason: str) -> dict:
     return visit
 
 
-# ---------- Patient ----------
+# ---------- Patient, or their guardian ----------
 
 @router.get("/me")
 def my_record(user: dict = Depends(require("patient"))):
-    patient = authorize_record(user, user["patient_id"])
-    return {**record(patient), "doctors": out(treating_doctors(patient["_id"]))}
+    return record(authorize_record(user, user["patient_id"]))
 
 
-@router.put("/me")
-def update_profile(body: Profile, user: dict = Depends(require("patient"))):
+@router.put("/patients/{patient_id}/profile")
+def update_profile(patient_id: str, body: Profile, user: dict = Depends(require("patient"))):
+    patient = authorize_record(user, patient_id)
     data = {k: v.strip() if isinstance(v, str) else v for k, v in body.model_dump().items()}
     data["dob"] = body.dob.isoformat()
-    db.patients.update_one({"_id": user["patient_id"]}, {"$set": data})
-    db.users.update_one({"_id": user["_id"]}, {"$set": {"name": data["name"]}})
-    log(user, "updated own profile", patient_id=user["patient_id"])
-    return out(db.patients.find_one({"_id": user["patient_id"]}, {"user_id": 0}))
+    db.patients.update_one({"_id": patient_id}, {"$set": data})
+    if patient["user_id"]:
+        db.users.update_one({"_id": patient["user_id"]}, {"$set": {"name": data["name"]}})
+    log(user, "updated profile", patient_id=patient_id)
+    return record(db.patients.find_one({"_id": patient_id}))
 
 
-@router.post("/me/visit-code")
-def create_visit_code(user: dict = Depends(require("patient"))):
-    """A one-time code the patient shows at the desk: this is what makes a first visit real."""
+@router.post("/patients/{patient_id}/visit-code")
+def visit_code(patient_id: str, user: dict = Depends(require("patient"))):
+    """A one-time code shown at the desk: this is what makes a first visit real."""
+    authorize_record(user, patient_id)
     rate_limit(f"code:{user['_id']}", 10, 60)
-    code = f"{secrets.randbelow(1_000_000):06d}"
-    expires = now() + timedelta(minutes=CODE_MINUTES)
-    db.visitcodes.replace_one(
-        {"patient_id": user["patient_id"]},
-        {"patient_id": user["patient_id"], "hash": code_hash(user["patient_id"], code), "expires_at": expires, "attempts": 0},
-        upsert=True)
-    log(user, "created visit code", patient_id=user["patient_id"])
-    return {"code": code, "patient_id": user["patient_id"], "expires_at": expires.isoformat()}
+    log(user, "created visit code", patient_id=patient_id)
+    return create_code(patient_id, "visit")
 
 
-@router.get("/me/access-log")
-def access_log(user: dict = Depends(require("patient"))):
-    """Who opened, or tried to open, this patient's record."""
+@router.get("/patients/{patient_id}/access-log")
+def access_log(patient_id: str, user: dict = Depends(require("patient"))):
+    """Who opened, or tried to open, this record."""
+    authorize_record(user, patient_id)
     rows = db.auditlogs.find(
-        {"patient_id": user["patient_id"], "user_id": {"$ne": user["_id"]}},
+        {"patient_id": patient_id, "user_id": {"$ne": user["_id"]}},
         {"at": 1, "user_name": 1, "role": 1, "action": 1, "allowed": 1},
     ).sort("at", -1).limit(50)
     return out(list(rows))
@@ -144,12 +137,7 @@ def my_patients(q: str = "", user: dict = Depends(require("doctor"))):
 def check_in(body: CheckIn, user: dict = Depends(require("doctor"))):
     rate_limit(f"checkin:{user['_id']}", 10, 60)
     pid = body.patient_id.strip().upper()
-    # Count the attempt first, so parallel guesses cannot beat the limit
-    row = db.visitcodes.find_one_and_update(
-        {"patient_id": pid, "expires_at": {"$gt": now()}, "attempts": {"$lt": 5}}, {"$inc": {"attempts": 1}})
-    valid = row is not None and hmac.compare_digest(row["hash"], code_hash(pid, body.code))
-    # Deleting by hash makes the code strictly single-use
-    if not valid or db.visitcodes.delete_one({"patient_id": pid, "hash": row["hash"]}).deleted_count != 1:
+    if not use_code(pid, "visit", body.code):
         log(user, "failed check-in", patient_id=pid, allowed=False)
         raise HTTPException(403, "That patient ID and code do not match, or the code has expired.")
     return out(open_visit(user, db.patients.find_one({"_id": pid}), body.reason))
@@ -158,7 +146,7 @@ def check_in(body: CheckIn, user: dict = Depends(require("doctor"))):
 @router.get("/patients/{patient_id}")
 def get_record(patient_id: str, user: dict = Depends(get_current_user)):
     patient = authorize_record(user, patient_id)
-    if user["role"] == "doctor":
+    if user.get("patient_id") != patient_id:
         log(user, "viewed record", patient_id=patient_id)
     return record(patient)
 

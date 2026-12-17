@@ -26,7 +26,12 @@ def next_id(prefix: str) -> str:
 
 def ensure_indexes() -> None:
     db.users.create_index("email", unique=True)
-    db.patients.create_index("user_id", unique=True)
+    # Children without a login have user_id None, so only real logins must be unique
+    db.patients.create_index("user_id", unique=True, partialFilterExpression={"user_id": {"$type": "objectId"}})
+    db.guardianships.create_index([("guardian_id", ASCENDING), ("patient_id", ASCENDING)], unique=True)
+    db.guardianships.create_index("patient_id")
+    db.families.create_index("owner_id", unique=True)
+    db.family_members.create_index([("family_id", ASCENDING), ("patient_id", ASCENDING)], unique=True)
     db.visits.create_index([("patient_id", ASCENDING), ("date", DESCENDING)])
     db.visits.create_index([("doctor_id", ASCENDING), ("patient_id", ASCENDING)])
     db.tickets.create_index([("queue", ASCENDING), ("status", ASCENDING), ("updated_at", DESCENDING)])
@@ -34,8 +39,8 @@ def ensure_indexes() -> None:
     db.auditlogs.create_index([("at", DESCENDING)])
     db.auditlogs.create_index("patient_id")
     db.chatsessions.create_index("user_id", unique=True)
-    db.visitcodes.create_index("patient_id", unique=True)
-    db.visitcodes.create_index("expires_at", expireAfterSeconds=0)
+    db.codes.create_index([("patient_id", ASCENDING), ("purpose", ASCENDING)], unique=True)
+    db.codes.create_index("expires_at", expireAfterSeconds=0)
     db.faqs.create_index(
         [("question", "text"), ("keywords", "text"), ("answer", "text")],
         weights={"question": 10, "keywords": 8, "answer": 2},
