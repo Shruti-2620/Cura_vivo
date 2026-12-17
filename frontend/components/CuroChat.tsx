@@ -1,6 +1,6 @@
 "use client";
 
-/* Extended from the original chat page (dashboard/jarvis): same session, send, regenerate and reset flow,
+/* Extended from the original chat page: same session, send, regenerate and reset flow,
    with record cards, live ticket status, family context and a confirmation step added. */
 import { ArrowUp, RotateCcw, X } from "lucide-react";
 import Link from "next/link";

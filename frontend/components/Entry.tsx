@@ -40,7 +40,7 @@ export default function Entry({ mode }: { mode: "login" | "register" }) {
 
   return (
     <div className="grid min-h-screen lg:grid-cols-[1.1fr_1fr]">
-      <div className="hidden lg:block"><RecordArt /></div>
+      <div className="sticky top-0 hidden h-screen overflow-hidden lg:block"><RecordArt /></div>
       <div className="flex flex-col px-6 py-7 sm:px-14">
         <Logo />
         <main className="my-auto w-full max-w-md py-12">
