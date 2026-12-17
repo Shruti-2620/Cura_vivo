@@ -40,7 +40,9 @@ Open http://localhost:8000. If PowerShell blocks the scripts, run `powershell -E
 backend\.venv\Scripts\python.exe backend\set_token.py
 ```
 
-Without a token everything still works: Curo and the drafts use the help articles and plain rules, and the screen says so.
+The Hugging Face account needs credit: free accounts get none, and PRO accounts get $2 a month ([pricing](https://huggingface.co/docs/inference-providers/pricing)).
+
+Without a token or credit everything still works: Curo and the drafts use the help articles and plain rules, and the screen says so.
 
 ## Demo accounts
 

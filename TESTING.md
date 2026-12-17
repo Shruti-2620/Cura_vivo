@@ -23,5 +23,5 @@ Patient home, Family Lobby, timeline, Curo chat, sending a question to a doctor,
 
 ## Not tested
 
-- **A live Hugging Face reply.** No token was available, so the tests use a scripted stand-in for the Hugging Face server. The model names were confirmed on Hugging Face's public list on 17 December 2026.
+- **A live Hugging Face reply.** A real token was accepted on 17 December 2026, but the account had no credit, so Hugging Face answered "402". The tests use a scripted stand-in for the Hugging Face server. CURA showed that reason on screen and used the help articles instead. The model names were confirmed on Hugging Face's public list on 17 December 2026.
 - Browsers other than Chromium, screen readers, and many users at once.

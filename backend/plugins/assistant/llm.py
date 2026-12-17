@@ -24,9 +24,13 @@ REASONS = {
 }
 
 
+last_problem = ""  # why the most recent call failed, so the screen never claims the AI is working when it is not
+
+
 class AIUnavailable(Exception):
     def __init__(self, reason: str):
-        self.reason = reason
+        global last_problem
+        last_problem = self.reason = reason
         super().__init__(REASONS[reason])
 
 
@@ -60,6 +64,7 @@ def _classify(exc: Exception) -> str:
 
 def complete(messages: list[dict], tools: list[dict] | None = None, max_tokens: int = 600) -> dict:
     """One completion. Tries the main model twice, then the fallback model; raises AIUnavailable."""
+    global last_problem
     cfg = settings()
     if not cfg["token"]:
         raise AIUnavailable("not_configured")
@@ -77,6 +82,7 @@ def complete(messages: list[dict], tools: list[dict] | None = None, max_tokens: 
                           "function": {"name": c.function.name, "arguments": c.function.arguments or "{}"}}
                          for c in (msg and msg.tool_calls) or []]
                 if text or calls:
+                    last_problem = ""
                     return {"content": text, "tool_calls": calls, "model": model}
                 reason = "empty"
             except openai.OpenAIError as exc:

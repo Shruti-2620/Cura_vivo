@@ -169,7 +169,7 @@ function StaffHome() {
   const { user } = useAuth();
   const { data, error, reload } = useApi<Stats>("/admin/stats", 10000);
   const open = useApi<TicketList>("/tickets?status=Open", 8000);
-  const ai = useApi<{ ai: boolean; model: string }>("/chat/status");
+  const ai = useApi<{ ai: boolean; model: string; note: string }>("/chat/status", 10000);
   if (!data) return <Loading error={error} retry={reload} />;
   const asIs = data.drafts["sent as drafted"] ?? 0;
   const sent = asIs + (data.drafts["edited before sending"] ?? 0);
@@ -191,7 +191,7 @@ function StaffHome() {
               .map(([k, v]) => <div key={k} className="flex items-baseline justify-between gap-6 py-4"><dt>{k}</dt><dd className="text-xl">{v}</dd></div>)}
           </dl>
           {!!data.top_faqs.length && <><h2 className="head mt-12">Articles behind the drafts</h2><ul className="rows mt-5">{data.top_faqs.map((f) => <li key={f.id} className="flex justify-between gap-6 py-3"><span>{f.question}</span><span className="text-soft">{f.used}</span></li>)}</ul></>}
-          {ai.data && <p className="mt-8 text-sm text-soft">{ai.data.ai ? `Drafts are written by ${ai.data.model.split("/").pop()} on Hugging Face.` : "No Hugging Face token is set, so drafts come straight from help articles."}</p>}
+          {ai.data && <p className="mt-8 text-sm text-soft">{ai.data.ai ? `Drafts are written by ${ai.data.model.split("/").pop()} on Hugging Face.` : `${ai.data.note} Until that is fixed, drafts come straight from help articles.`}</p>}
         </section>
       </div>
     </>

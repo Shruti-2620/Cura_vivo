@@ -244,8 +244,15 @@ def test_curo_survives_bad_tool_calls(hf, who):
     assert chat(who["meera"], "delete the hospital")["content"] == "I can't do that."
 
 
-def test_no_token_in_any_response(api):
-    assert "token" not in api.get("/api/v1/chat/status").text
+def test_status_tells_the_truth(hf, api):
+    hf.script += [402, {"content": "ready"}]
+    with pytest.raises(llm.AIUnavailable):
+        llm.complete([{"role": "user", "content": "hi"}])
+    status = api.get("/api/v1/chat/status").json()
+    assert status["ai"] is False and "credit" in status["note"]
+    llm.complete([{"role": "user", "content": "hi"}])
+    body = api.get("/api/v1/chat/status").text
+    assert '"ai":true' in body and "test-token" not in body
 
 
 def test_every_ticket_has_a_draft_or_reply():

@@ -46,7 +46,8 @@ def reply_to(user: dict, history: list[dict], text: str, selected: str = "") -> 
 @router.get("/status")
 def status():
     cfg = llm.settings()
-    return {"ai": bool(cfg["token"]), "model": cfg["models"][0]}
+    problem = llm.last_problem if cfg["token"] else "not_configured"
+    return {"ai": not problem, "model": cfg["models"][0], "note": llm.REASONS.get(problem, "")}
 
 
 @router.get("/session")
