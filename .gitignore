@@ -1,0 +1,12 @@
+.venv/
+node_modules/
+__pycache__/
+.pytest_cache/
+.next/
+out/
+.env
+.progress/
+.claude/
+*.log
+next-env.d.ts
+*.tsbuildinfo
