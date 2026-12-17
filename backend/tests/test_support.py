@@ -258,3 +258,16 @@ def test_status_tells_the_truth(hf, api):
 def test_every_ticket_has_a_draft_or_reply():
     for t in db.tickets.find({"status": "Open"}):
         assert t["draft"], t["_id"]
+
+
+def test_saving_a_groq_key_switches_provider(monkeypatch, tmp_path):
+    import set_token
+    (tmp_path / ".env").write_text("JWT_SECRET_KEY=keep\nHF_TOKEN=\nHF_MODEL=old\n", "utf8")
+    for key in ("HF_TOKEN", "HF_BASE_URL", "HF_MODEL", "HF_FALLBACK_MODEL"):
+        monkeypatch.setenv(key, "")
+    monkeypatch.setattr(set_token, "__file__", str(tmp_path / "set_token.py"))
+    monkeypatch.setattr(set_token, "getpass", lambda _: "gsk_" + "a" * 30)
+    monkeypatch.setattr(llm, "complete", lambda *a, **k: {"content": "ready", "model": "m"})
+    assert set_token.main() == 0
+    text = (tmp_path / ".env").read_text("utf8")
+    assert "JWT_SECRET_KEY=keep" in text and "https://api.groq.com/openai/v1" in text and "HF_MODEL=openai/gpt-oss-120b" in text

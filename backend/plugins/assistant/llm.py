@@ -2,6 +2,7 @@
 
 The original chatbot already used the OpenAI client with a configurable base URL,
 so the same client and message format are kept and pointed at Hugging Face.
+Any provider with the same format works by changing HF_BASE_URL and the model names, for example Groq.
 """
 import logging
 import os
@@ -13,12 +14,12 @@ import openai
 logger = logging.getLogger("cura.llm")
 
 REASONS = {
-    "not_configured": "No Hugging Face token is set on the server.",
-    "invalid_key": "The Hugging Face token was rejected.",
-    "no_credit": "The Hugging Face account has no inference credit left.",
-    "rate_limited": "Hugging Face is rate limiting requests.",
+    "not_configured": "No AI token is set on the server.",
+    "invalid_key": "The AI token was rejected.",
+    "no_credit": "The AI account has no credit left.",
+    "rate_limited": "The free AI limit is reached for now.",
     "loading": "The model is still loading or temporarily unavailable.",
-    "network": "Hugging Face could not be reached.",
+    "network": "The AI service could not be reached.",
     "empty": "The model returned an empty answer.",
     "error": "The model returned an error.",
 }
@@ -43,6 +44,10 @@ def settings() -> dict:
     }
 
 
+def provider(cfg: dict) -> str:
+    return "Groq" if "groq.com" in cfg["base_url"] else "Hugging Face"
+
+
 def make_client(cfg: dict) -> openai.OpenAI:
     return openai.OpenAI(api_key=cfg["token"], base_url=cfg["base_url"], timeout=25, max_retries=0)
 
@@ -62,7 +67,7 @@ def _classify(exc: Exception) -> str:
     return "error"
 
 
-def complete(messages: list[dict], tools: list[dict] | None = None, max_tokens: int = 600) -> dict:
+def complete(messages: list[dict], tools: list[dict] | None = None, max_tokens: int = 900) -> dict:
     """One completion. Tries the main model twice, then the fallback model; raises AIUnavailable."""
     global last_problem
     cfg = settings()
@@ -73,7 +78,9 @@ def complete(messages: list[dict], tools: list[dict] | None = None, max_tokens: 
     for model in cfg["models"]:
         for attempt in range(2):
             try:
-                kwargs = {"tools": tools, "tool_choice": "auto"} if tools else {}
+                kwargs: dict = {"tools": tools, "tool_choice": "auto"} if tools else {}
+                if "gpt-oss" in model:
+                    kwargs["reasoning_effort"] = "low"  # these models think first, which eats into the reply length
                 res = client.chat.completions.create(
                     model=model, messages=messages, temperature=0.3, max_tokens=max_tokens, **kwargs)
                 msg = res.choices[0].message if res.choices else None
@@ -88,7 +95,7 @@ def complete(messages: list[dict], tools: list[dict] | None = None, max_tokens: 
             except openai.OpenAIError as exc:
                 reason = _classify(exc)
                 # Log the class only: provider errors can echo the prompt
-                logger.warning("Hugging Face %s: %s (%s)", model, reason, type(exc).__name__)
+                logger.warning("%s %s: %s (%s)", provider(cfg), model, reason, type(exc).__name__)
                 if reason in ("invalid_key", "no_credit"):
                     raise AIUnavailable(reason)
                 if reason in ("error", "network"):

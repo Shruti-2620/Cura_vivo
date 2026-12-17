@@ -1,6 +1,6 @@
 # Testing report
 
-Last run: 17 December 2026, Windows 11, Python 3.14, MongoDB 8.3. **79 of 79 automated tests passed.**
+Last run: 17 December 2026, Windows 11, Python 3.14, MongoDB 8.3. **80 of 80 automated tests passed.**
 
 The tests use their own `cura_test` database and never touch demo data.
 

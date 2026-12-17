@@ -33,6 +33,10 @@ Open http://localhost:8000. If PowerShell blocks the scripts, run `powershell -E
 
 ### Turn on the AI
 
+Free route: make a key at https://console.groq.com/keys and paste it in step 2. Groq hosts the same kind of open models, and its free plan allows 100 requests a day per model.
+
+Hugging Face route:
+
 1. Create a token at https://huggingface.co/settings/tokens with the permission **Make calls to Inference Providers**.
 2. Run this, paste the token and press Enter. It is tested, then saved in `backend/.env`. Then restart CURA.
 
