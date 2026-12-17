@@ -1,0 +1,92 @@
+"""Hugging Face Inference Providers through the OpenAI-compatible router.
+
+The original chatbot already used the OpenAI client with a configurable base URL,
+so the same client and message format are kept and pointed at Hugging Face.
+"""
+import logging
+import os
+import re
+import time
+
+import openai
+
+logger = logging.getLogger("cura.llm")
+
+REASONS = {
+    "not_configured": "No Hugging Face token is set on the server.",
+    "invalid_key": "The Hugging Face token was rejected.",
+    "no_credit": "The Hugging Face account has no inference credit left.",
+    "rate_limited": "Hugging Face is rate limiting requests.",
+    "loading": "The model is still loading or temporarily unavailable.",
+    "network": "Hugging Face could not be reached.",
+    "empty": "The model returned an empty answer.",
+    "error": "The model returned an error.",
+}
+
+
+class AIUnavailable(Exception):
+    def __init__(self, reason: str):
+        self.reason = reason
+        super().__init__(REASONS[reason])
+
+
+def settings() -> dict:
+    return {
+        "token": os.getenv("HF_TOKEN", "").strip(),
+        "base_url": os.getenv("HF_BASE_URL") or "https://router.huggingface.co/v1",
+        "models": [os.getenv("HF_MODEL") or "meta-llama/Llama-3.3-70B-Instruct",
+                   os.getenv("HF_FALLBACK_MODEL") or "openai/gpt-oss-20b"],
+    }
+
+
+def make_client(cfg: dict) -> openai.OpenAI:
+    return openai.OpenAI(api_key=cfg["token"], base_url=cfg["base_url"], timeout=25, max_retries=0)
+
+
+def _classify(exc: Exception) -> str:
+    if isinstance(exc, (openai.AuthenticationError, openai.PermissionDeniedError)):
+        return "invalid_key"
+    if isinstance(exc, openai.RateLimitError):
+        return "rate_limited"
+    if isinstance(exc, openai.APIConnectionError):  # includes timeouts
+        return "network"
+    if isinstance(exc, openai.APIStatusError):
+        if exc.status_code == 402:
+            return "no_credit"
+        if exc.status_code >= 500:
+            return "loading"
+    return "error"
+
+
+def complete(messages: list[dict], tools: list[dict] | None = None, max_tokens: int = 600) -> dict:
+    """One completion. Tries the main model twice, then the fallback model; raises AIUnavailable."""
+    cfg = settings()
+    if not cfg["token"]:
+        raise AIUnavailable("not_configured")
+    client = make_client(cfg)
+    reason = "error"
+    for model in cfg["models"]:
+        for attempt in range(2):
+            try:
+                kwargs = {"tools": tools, "tool_choice": "auto"} if tools else {}
+                res = client.chat.completions.create(
+                    model=model, messages=messages, temperature=0.3, max_tokens=max_tokens, **kwargs)
+                msg = res.choices[0].message if res.choices else None
+                text = re.sub(r"<think(?:ing)?>.*?(</think(?:ing)?>|$)", "", (msg and msg.content) or "", flags=re.S).strip()
+                calls = [{"id": c.id, "type": "function",
+                          "function": {"name": c.function.name, "arguments": c.function.arguments or "{}"}}
+                         for c in (msg and msg.tool_calls) or []]
+                if text or calls:
+                    return {"content": text, "tool_calls": calls, "model": model}
+                reason = "empty"
+            except openai.OpenAIError as exc:
+                reason = _classify(exc)
+                # Log the class only: provider errors can echo the prompt
+                logger.warning("Hugging Face %s: %s (%s)", model, reason, type(exc).__name__)
+                if reason in ("invalid_key", "no_credit"):
+                    raise AIUnavailable(reason)
+                if reason in ("error", "network"):
+                    break  # retrying the same call will not help; try the next model
+            if attempt == 0:
+                time.sleep(1.2)
+    raise AIUnavailable(reason)
