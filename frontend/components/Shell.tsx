@@ -102,8 +102,8 @@ export default function Portal({ children }: { children: ReactNode }) {
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-white focus:p-3">Skip to content</a>
       <Bar>
         {viewing ? <>You are viewing {first(viewing.name)}&rsquo;s records. {first(viewing.name)} has their own separate history.</>
-          : user.role === "patient" ? <>Only you, your linked family and doctors you have visited can open your records.</>
-          : user.role === "doctor" ? <>You can open records only of patients who have visited you. Every view is logged.</>
+          : user.role === "patient" ? <>Only you, your linked family and doctors you have agreed to can open your records.</>
+          : user.role === "doctor" ? <>You can open a record only with the patient&rsquo;s consent. Every view is logged under your name.</>
           : <>Medical records are not visible to this account.</>}
       </Bar>
       <header className="sticky top-0 z-30 bg-white">

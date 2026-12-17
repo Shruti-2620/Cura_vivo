@@ -6,7 +6,10 @@ import { ReactNode, useEffect, useRef } from "react";
 
 export const date = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 export const dateTime = (iso: string) =>
-  new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  new Date(iso).toLocaleString("en-IN", {
+    day: "numeric", month: "short", hour: "numeric", minute: "2-digit",
+    ...(new Date(iso).getFullYear() !== new Date().getFullYear() && { year: "numeric" }), // an old date must not look recent
+  });
 export const first = (name: string) => (name.startsWith("Dr. ") ? name : name.split(" ")[0]);
 export const age = (dob: string) => {
   const [y, m, d] = dob.split("-").map(Number);

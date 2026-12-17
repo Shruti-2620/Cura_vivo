@@ -16,21 +16,38 @@ export default function Home() {
 
 /* ---------- Patient ---------- */
 
+interface Consent { id: string; doctor_id: string; doctor_name: string; specialty: string; given_by_name: string; given_at: string; withdrawn_at: string | null; status: string }
+
 function PatientHome() {
   const { person, people, setPerson } = useAuth();
   const id = person!.id;
   const { data, error, reload } = useApi<PatientRecord>(`/records/patients/${id}`);
   const tickets = useApi<TicketList>(`/tickets?patient_id=${id}`, 8000);
-  const seen = useApi<{ id: string; at: string; user_name: string; role: string; action: string; allowed: boolean }[]>(`/records/patients/${id}/access-log`);
+  const seen = useApi<{ id: string; at: string; user_name: string; role: string; action: string; allowed: boolean; session?: string }[]>(`/records/patients/${id}/access-log`, 15000);
+  const consents = useApi<Consent[]>(`/records/patients/${id}/consents`);
+  const [asking, setAsking] = useState(false);
+  const [stopping, setStopping] = useState("");
+  const [showAll, setShowAll] = useState(false);
   const [code, setCode] = useState<{ code: string; patient_id: string; expires_at: string } | null>(null);
   const [problem, setProblem] = useState("");
   const me = person!.relationship === "Me";
   const name = first(person!.name);
 
-  const getCode = async () => {
+  const stop = async (doctorId: string) => {
     setProblem("");
     try {
-      setCode(await apiRequest(`/records/patients/${id}/visit-code`, "POST"));
+      await apiRequest(`/records/patients/${id}/consents/${doctorId}`, "DELETE");
+      setStopping("");
+      consents.reload();
+    } catch (e) {
+      setProblem((e as Error).message);
+    }
+  };
+  const getCode = async () => {
+    setProblem("");
+    setAsking(false);
+    try {
+      setCode(await apiRequest(`/records/patients/${id}/visit-code`, "POST", { consent: true }));
     } catch (e) {
       setProblem((e as Error).message);
     }
@@ -41,10 +58,11 @@ function PatientHome() {
   const open = tickets.data?.tickets.filter((t) => t.status !== "Resolved").slice(0, 3);
   return (
     <>
-      <Opening title={me ? `Hello, ${name}` : `${name}'s health`} action={<button onClick={getCode} className="btn btn-green">Get visit code <Arrow /></button>}>
+      <Opening title={me ? `Hello, ${name}` : `${name}'s health`} action={<button onClick={() => setAsking(true)} className="btn btn-green">Get visit code <Arrow /></button>}>
         Patient ID <b>{id}</b>. Seeing a new doctor? Show them this ID and a visit code.
       </Opening>
       <Problem>{problem}</Problem>
+      {asking && <ConsentDialog name={me ? "" : name} onClose={() => setAsking(false)} onAgree={getCode} />}
       {code && (
         <Dialog title={`Visit code for ${name}`} onClose={() => setCode(null)}>
           <Code code={code.code} patientId={code.patient_id} expires={code.expires_at}>Show this to the doctor you are seeing. It lets them open {me ? "your" : `${name}'s`} record and write in it.</Code>
@@ -89,12 +107,27 @@ function PatientHome() {
       </section>
 
       <section className="mt-24 grid gap-10 lg:grid-cols-[1fr_1.5fr]">
-        <div><h2 className="title">Who opened {me ? "your" : "this"} record</h2><p className="mt-4 max-w-sm">Every view is written down, and so is every refused attempt.</p></div>
+        <div><h2 className="title">Doctors with {me ? "your" : `${name}'s`} consent</h2><p className="mt-4 max-w-sm">No doctor can read this record until you agree. You can stop access at any time, and it takes effect at once.</p></div>
         <ul className="rows">
-          {seen.data?.length ? seen.data.slice(0, 6).map((r) => (
+          {consents.data?.length ? consents.data.map((c) => (
+            <li key={c.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 py-4">
+              <span><span className="font-normal">{c.doctor_name}</span> <span className="text-soft">{c.specialty}</span><br />
+                <span className="text-sm text-soft">{c.given_by_name} agreed on {dateTime(c.given_at)}{c.withdrawn_at && `, stopped on ${dateTime(c.withdrawn_at)}`}</span></span>
+              {c.status !== "active" ? <span className="tag text-soft">Access stopped</span> : stopping === c.id ? (
+                <span className="flex gap-2"><button onClick={() => stop(c.doctor_id)} className="btn btn-sm border-berry text-berry">Yes, stop</button><button onClick={() => setStopping("")} className="btn btn-sm">Keep</button></span>
+              ) : <button onClick={() => setStopping(c.id)} className="btn btn-sm">Stop access</button>}
+            </li>
+          )) : <li className="py-4 text-soft">{consents.data ? "No doctor has access." : "Loading…"}</li>}
+        </ul>
+      </section>
+
+      <section className="mt-24 grid gap-10 lg:grid-cols-[1fr_1.5fr]">
+        <div><h2 className="title">Who opened {me ? "your" : "this"} record</h2><p className="mt-4 max-w-sm">Every view is written down with its time and sign-in number, and so is every refused attempt.</p>{(seen.data?.length ?? 0) > 6 && <button onClick={() => setShowAll(!showAll)} className="btn btn-sm mt-5">{showAll ? "Show fewer" : `Show all ${seen.data!.length}`}</button>}</div>
+        <ul className="rows">
+          {seen.data?.length ? (showAll ? seen.data : seen.data.slice(0, 6)).map((r) => (
             <li key={r.id} className="flex items-baseline justify-between gap-6 py-4">
               <span><span className="font-normal">{r.user_name}</span> <span className={r.allowed ? "text-soft" : "text-berry"}>{r.action}{!r.allowed && ", refused"}</span></span>
-              <time dateTime={r.at} className="shrink-0 text-sm text-soft">{dateTime(r.at)}</time>
+              <span className="shrink-0 text-right text-sm text-soft"><time dateTime={r.at}>{dateTime(r.at)}</time>{r.session && <><br />{r.session}</>}</span>
             </li>
           )) : <li className="py-4 text-soft">{seen.data ? "Nobody else has opened it yet." : "Loading…"}</li>}
         </ul>
@@ -103,12 +136,26 @@ function PatientHome() {
   );
 }
 
+/** The patient reads and agrees before a code exists. */
+function ConsentDialog({ name, onClose, onAgree }: { name: string; onClose: () => void; onAgree: () => void }) {
+  const { data, error } = useApi<{ text: string }>("/records/consent-text");
+  const [agreed, setAgreed] = useState(false);
+  return (
+    <Dialog title={name ? `Share ${name}'s record with a doctor` : "Share your record with a doctor"} onClose={onClose}>
+      <p>You will get a code for one doctor. Using it lets them read {name ? `${name}'s` : "your"} record.</p>
+      <label className="mt-6 flex gap-3 bg-mist p-5"><input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} className="mt-1 h-5 w-5 shrink-0 accent-green" /><span>{data?.text ?? (error || "Loading…")}</span></label>
+      <button disabled={!agreed || !data} onClick={onAgree} className="btn btn-green mt-6 w-full">I agree, show the code</button>
+      <p className="mt-4 text-sm text-soft">Your agreement is saved with the doctor&rsquo;s name and the time.</p>
+    </Dialog>
+  );
+}
+
 /* ---------- Doctor ---------- */
 
 function DoctorHome() {
   const { user } = useAuth();
   const router = useRouter();
-  const patients = useApi<{ id: string; name: string; last_visit: string; last_reason: string; open: number }[]>("/records/patients");
+  const patients = useApi<{ id: string; name: string; last_visit: string; last_reason: string; open: number; consent: boolean }[]>("/records/patients");
   const questions = useApi<TicketList>("/tickets?status=Open", 8000);
   const [form, setForm] = useState({ patient_id: "", code: "", reason: "" });
   const [error, setError] = useState("");
@@ -131,7 +178,7 @@ function DoctorHome() {
       <div className="grid gap-x-20 gap-y-14 lg:grid-cols-[1fr_1.3fr]">
         <form onSubmit={checkIn} className="space-y-6 self-start bg-mist p-7 md:p-11">
           <h2 className="head">Check a patient in</h2>
-          <p>Ask for their patient ID and the 6-digit code in their app. This starts the visit and opens their history to you.</p>
+          <p>Ask for their patient ID and the 6-digit code in their app. The code proves the patient has agreed. Every time you open their record, it is logged under your name.</p>
           <Field label="Patient ID"><input required value={form.patient_id} onChange={(e) => setForm({ ...form, patient_id: e.target.value.toUpperCase() })} placeholder="CURA-1001" maxLength={20} autoComplete="off" className="input" /></Field>
           <Field label="Visit code"><input required value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value.replace(/\D/g, "").slice(0, 6) })} placeholder="000000" inputMode="numeric" pattern="\d{6}" title="6 digits" autoComplete="off" className="input text-2xl tracking-[0.2em]" /></Field>
           <Field label="Reason for visit"><input required minLength={2} maxLength={160} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} className="input" /></Field>
@@ -146,7 +193,7 @@ function DoctorHome() {
                 patients.data.slice(0, 5).map((p) => (
                   <Link key={p.id} href={`/patient/?id=${p.id}`} className="rowlink flex items-baseline justify-between gap-6 py-4">
                     <span><span className="sub">{p.name}</span><br /><span className="text-soft">{p.last_reason}</span></span>
-                    <span className="shrink-0 text-sm text-soft">{p.open ? <span className="text-clay">Visit open</span> : date(p.last_visit)}</span>
+                    <span className="shrink-0 text-sm text-soft">{!p.consent ? <span className="text-berry">Consent withdrawn</span> : p.open ? <span className="text-clay">Visit open</span> : date(p.last_visit)}</span>
                   </Link>
                 ))}
             </div>

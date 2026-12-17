@@ -65,7 +65,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     router.push("/home/");
   };
 
-  const logout = () => {
+  const logout = async () => {
+    await apiRequest("/auth/logout", "POST").catch(() => {}); // signing out is logged, but must never be blocked
     setUser(null);
     setPeople([]);
     clearAuthAndRedirectToLogin();
