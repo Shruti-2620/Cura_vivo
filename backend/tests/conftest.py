@@ -45,9 +45,9 @@ class As:
 @pytest.fixture(scope="session")
 def who(api):
     return {n: As(api, e + "@cura.demo") for n, e in dict(
-        meera="meera", arjun="arjun", fatima="fatima", kavya="kavya", rohan="rohan", sana="sana", neil="neil", tara="tara", admin="admin").items()}
+        meera="meera", lakshmi="lakshmi", arjun="arjun", fatima="fatima", kavya="kavya", rohan="rohan", sana="sana", neil="neil", tara="tara", admin="admin").items()}
 
 
 @pytest.fixture(scope="session")
 def ids(who):
-    return {n: who[n]("GET", "/auth/me").json()["patient_id"] for n in ("meera", "arjun", "fatima")}
+    return {n: who[n]("GET", "/auth/me").json()["patient_id"] for n in ("meera", "arjun", "fatima", "lakshmi")}

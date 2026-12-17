@@ -149,7 +149,8 @@ def test_curo_is_patient_only(who):
 
 @pytest.mark.parametrize("text,expected", [
     ("show my headache prescription", False), ("change my phone number", False), ("is it ok to reschedule", False), ("when are lab reports ready", False),
-    ("I have a headache", True), ("I missed my dose", True), ("my son has fever", True), ("is my report normal", True), ("what does my blood report mean", True)])
+    ("I have a headache", True), ("I missed my dose", True), ("my son has fever", True), ("Diya is vomiting", True), ("she has a rash on her arm", True), ("is there a lab near me", False),
+    ("my father has a bill to pay", False), ("is my report normal", True), ("what does my blood report mean", True)])
 def test_clinical_rules(text, expected):
     assert safety.is_clinical(text) is expected
 

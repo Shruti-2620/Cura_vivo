@@ -4,12 +4,13 @@
   python seed.py --reset   delete everything in the CURA database first
 """
 import sys
-from datetime import timedelta
+from datetime import date, timedelta
 
 from app import config
 from app.database import client, db, ensure_indexes, next_id, now
 from app.security import hash_password
 from plugins.auth.routes import create_patient
+from plugins.family.routes import create_dependent, join_family
 from plugins.tickets.service import create_ticket, event, make_draft
 
 PASSWORD = "CuraDemo#26"
@@ -80,11 +81,26 @@ def run() -> None:
     visit(arjun, sana, 60, "Itchy skin patches", "Dry, itchy patches on both elbows. Likely mild eczema. Advised fragrance-free soap.",
           "Hydrocortisone 1% cream, thin layer twice a day, 7 days\nMoisturiser after every bath")
 
+    # Meera manages two children without logins, and her mother Lakshmi, who shared a family code
+    child = date.today().replace(day=1)
+    aarav = create_dependent(meera, "Aarav Nair", child.replace(year=child.year - 8), "Son", gender="Male", blood_group="B+", allergies="Peanuts")
+    diya = create_dependent(meera, "Diya Nair", child.replace(year=child.year - 4), "Daughter", gender="Female", blood_group="O+")
+    lakshmi = create_patient("Lakshmi Nair", "lakshmi@cura.demo", PASSWORD, "1957-02-18", "+91 90000 00006", gender="Female", blood_group="B+",
+                             allergies="None known", conditions="Type 2 diabetes", emergency_contact="Meera Nair, +91 90000 00001")
+    join_family(meera, lakshmi["patient_id"], "Mother", "shared code")
+    aarav_p, diya_p = ({"patient_id": pid, "name": n} for pid, n in ((aarav, "Aarav Nair"), (diya, "Diya Nair")))
+    visit(aarav_p, kavya, 130, "School health check", "Height and weight on track for age. Vision normal. Peanut allergy noted on school form.")
+    visit(aarav_p, kavya, 12, "Cough and cold", "Runny nose and cough for four days, no fever. Chest clear. Viral cold, no antibiotics needed.",
+          "Saline nasal drops, 2 drops each side, 3 times a day, 5 days\nHoney in warm water at bedtime")
+    visit(diya_p, kavya, 45, "Vaccination", "Booster given in the left arm. No reaction after 20 minutes of observation.", "Paracetamol syrup 5 ml only if fever after the vaccine")
+    visit(lakshmi, rohan, 80, "Diabetes and heart review", "HbA1c 7.1. BP 132/80. ECG unchanged from last year. Keep walking daily.",
+          "Metformin 500 mg, one tablet twice a day with food, 90 days")
+
     for cat, q, a, k in FAQS:
         db.faqs.insert_one({"_id": next_id("FAQ"), "category": cat, "question": q, "answer": a, "keywords": k, "used": 0, "updated_at": now(), "updated_by": "Seed"})
 
-    def ticket(user, subject, text, category, hours):
-        t = create_ticket(user, subject, text, category)
+    def ticket(user, subject, text, category, hours, patient_id=""):
+        t = create_ticket(user, subject, text, category, patient_id=patient_id)
         at = now() - timedelta(hours=hours)
         db.tickets.update_one({"_id": t["_id"]}, {"$set": {"created_at": at, "updated_at": at, "events.0.at": at}})
         return t["_id"]
@@ -94,6 +110,7 @@ def run() -> None:
         ticket(arjun, "Where is my refund?", "I paid twice by UPI last week and was told I would get a refund. How long does it take?", "Billing", 5),
         ticket(arjun, "Moving my appointment", "I can't make it on Thursday. How do I reschedule my appointment to next week?", "Appointments", 26),
     ]
+    open_ids.append(ticket(meera, "Aarav's vaccination record for school", "The school wants a copy of Aarav's record. How do I get one or correct the date on it?", "Medical records", 20, aarav))
     done = ticket(meera, "Visiting hours for my father", "What are the visiting hours? My father is admitted on the third floor.", "Appointments", 72)
     at = now() - timedelta(hours=70)
     db.tickets.update_one({"_id": done}, {
@@ -107,7 +124,7 @@ def run() -> None:
 
     db.auditlogs.delete_many({})  # seeding is not real activity
     db.meta.insert_one({"_id": "demo", "password": PASSWORD, "accounts": [
-        {"role": "Patient", "name": "Meera Nair", "email": "meera@cura.demo", "note": "4 visits with 2 doctors"},
+        {"role": "Patient", "name": "Meera Nair", "email": "meera@cura.demo", "note": "Looks after 2 children and her mother"},
         {"role": "Patient", "name": "Arjun Shetty", "email": "arjun@cura.demo", "note": "1 visit, 2 open tickets"},
         {"role": "Doctor", "name": "Dr. Kavya Menon", "email": "kavya@cura.demo", "note": "Has treated Meera"},
         {"role": "Doctor", "name": "Dr. Sana Iqbal", "email": "sana@cura.demo", "note": "Has not treated Meera"},

@@ -59,7 +59,7 @@ def test_doctor_list_only_has_own_patients(who, ids):
 def test_visit_code_flow(who, ids):
     doctor, pid = who["rohan"], ids["fatima"]
     assert doctor("GET", f"/records/patients/{pid}").status_code == 403
-    code = who["fatima"]("POST", "/records/me/visit-code").json()["code"]
+    code = who["fatima"]("POST", f"/records/patients/{ids['fatima']}/visit-code").json()["code"]
     wrong = "000000" if code != "000000" else "111111"
     assert doctor("POST", "/records/check-in", {"patient_id": pid, "code": wrong}).status_code == 403
     r = doctor("POST", "/records/check-in", {"patient_id": pid.lower(), "code": code, "reason": "Palpitations"})
@@ -79,7 +79,7 @@ def test_visit_code_flow(who, ids):
 
 
 def test_visit_code_locks_after_five_wrong_tries(who, ids):
-    code = who["arjun"]("POST", "/records/me/visit-code").json()["code"]
+    code = who["arjun"]("POST", f"/records/patients/{ids['arjun']}/visit-code").json()["code"]
     wrong = "000000" if code != "000000" else "111111"
     for _ in range(5):
         who["kavya"]("POST", "/records/check-in", {"patient_id": ids["arjun"], "code": wrong})
@@ -95,7 +95,7 @@ def test_follow_up_visit(who, ids):
 def test_patient_sees_who_opened_and_who_was_refused(who, ids):
     who["kavya"]("GET", f"/records/patients/{ids['meera']}")
     who["sana"]("GET", f"/records/patients/{ids['meera']}")
-    rows = who["meera"]("GET", "/records/me/access-log").json()
+    rows = who["meera"]("GET", f"/records/patients/{ids['meera']}/access-log").json()
     assert any(r["user_name"] == "Dr. Kavya Menon" and r["allowed"] for r in rows)
     assert any(r["user_name"] == "Dr. Sana Iqbal" and not r["allowed"] for r in rows)
 
