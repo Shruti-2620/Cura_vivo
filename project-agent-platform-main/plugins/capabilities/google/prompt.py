@@ -1,0 +1,36 @@
+"""Agent-facing Google Workspace instructions — keep vendor rules here, not in generic prompts."""
+from __future__ import annotations
+
+
+def runtime_rules() -> str:
+    """Injected into the system prompt when Google is connected with a capability spec."""
+    return (
+        "GOOGLE WORKSPACE (only when google is connected):\n"
+        "- Prefer call_capability for create / share / mail / calendar / tasks. "
+        "INVALID_ARGUMENT → fix params/body and retry the capability; do not switch to "
+        "execute_python while a matching method exists.\n"
+        "- LINK CLAUSE: Docs, Sheets, and Slides → https://docs.google.com/… "
+        "(…/view for viewer shares; …/edit only when the user asked for editor access). "
+        "Drive https://drive.google.com/file/d/…/view only for binaries (zip, pdf, images). "
+        "Never mail a Drive file/view link for a Doc, Sheet, or Slide.\n"
+        "- SHARE ACCESS: permissions.create role is viewer (reader) by default. "
+        "writer/editor or commenter only when the user explicitly asks. "
+        "The URL path (/view vs /edit) follows that share level.\n"
+        "- Calendar: when the event has guests, notify them (sendUpdates=all) so they get "
+        "Google's invite email; confirmation mail may include the real event htmlLink.\n"
+        "- Playbook order when creating something new: create → share (permissions.create) → "
+        "notify (gmail send with the real product link). Do not send before create/share.\n"
+        "- Gmail reply: when the task is an inbound mail (thread_id / Message-ID in the "
+        "objective), messages.send MUST use that threadId and In-Reply-To the RFC Message-ID "
+        "so the reply stays in the same conversation — never start a new thread.\n"
+        "- Sheets values.append/update: spreadsheetId, range, valueInputOption go in "
+        "params — body is only {\"values\": [[cell, …]]}. Never pass placeholders like "
+        "[SAVED-SHEET-ID]; create/find the sheet first, then append with the real "
+        "spreadsheetId from that response (or omit it so the saved task id is used). "
+        "If the sheet id is unknown, drive.files.list for the spreadsheet first.\n"
+        "- Understand before mutate: read INBOUND MATERIALS / attachments in the objective. "
+        "Evaluations need real scores and comments from those materials — never placeholder Docs.\n"
+        "- Tasks: project completion / deadline / follow-up / reminder / action item "
+        "(no evaluation ask) → tasks.tasks.insert with RFC 3339 due when a date is present, "
+        "then a short Gmail reply in-thread. Do not invent a Doc or Sheet for those."
+    )

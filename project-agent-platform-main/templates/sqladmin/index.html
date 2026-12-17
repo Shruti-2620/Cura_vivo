@@ -1,0 +1,95 @@
+{% extends "sqladmin/layout.html" %}
+{% block content %}
+<div class="col-12 mb-4">
+    <div class="card shadow-sm h-100">
+        <div class="card-body">
+            <h1 class="mb-2">Welcome to your Dashboard!</h1>
+            <p class="text-muted" style="font-size: 1.1em;">
+                This is your central command center. Use the sidebar to manage your database schemas, tweak your plugins, and monitor live server activity.
+            </p>
+        </div>
+    </div>
+</div>
+    
+<div class="col-sm-6 col-lg-4">
+            <div class="card card-sm">
+                <div class="card-body">
+                    <div class="row align-items-center">
+                        <div class="col-auto">
+                            <span class="bg-primary text-white avatar">
+                                <i class="fa-solid fa-users"></i>
+                            </span>
+                        </div>
+                        <div class="col">
+                            <div class="font-weight-medium">
+                                Total Users
+                            </div>
+                            <div class="text-muted" id="stat-total-users">
+                                Loading...
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-sm-6 col-lg-4">
+            <div class="card card-sm">
+                <div class="card-body">
+                    <div class="row align-items-center">
+                        <div class="col-auto">
+                            <span class="bg-success text-white avatar">
+                                <i class="fa-solid fa-puzzle-piece"></i>
+                            </span>
+                        </div>
+                        <div class="col">
+                            <div class="font-weight-medium">
+                                Active Plugins
+                            </div>
+                            <div class="text-muted" id="stat-active-plugins">
+                                Loading...
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-sm-6 col-lg-4">
+            <div class="card card-sm">
+                <div class="card-body">
+                    <div class="row align-items-center">
+                        <div class="col-auto">
+                            <span class="bg-info text-white avatar">
+                                <i class="fa-solid fa-database"></i>
+                            </span>
+                        </div>
+                        <div class="col">
+                            <div class="font-weight-medium">
+                                Database Status
+                            </div>
+                            <div class="text-muted">
+                                Connected
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+<script>
+document.addEventListener("DOMContentLoaded", function() {
+    fetch('/admin-api/stats')
+        .then(response => response.json())
+        .then(data => {
+            document.getElementById('stat-total-users').innerText = data.total_users + ' Registered';
+            document.getElementById('stat-active-plugins').innerText = data.active_plugins + ' / ' + data.total_plugins + ' Running';
+        })
+        .catch(error => {
+            console.error('Error fetching dashboard stats:', error);
+            document.getElementById('stat-total-users').innerText = 'Error loading stats';
+            document.getElementById('stat-active-plugins').innerText = 'Error loading stats';
+        });
+});
+</script>
+{% endblock %}

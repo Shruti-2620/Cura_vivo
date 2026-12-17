@@ -1,0 +1,59 @@
+# Core FastAPI
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+python-multipart==0.0.20
+
+# Database
+sqlalchemy==2.0.36
+psycopg2-binary==2.9.10
+pgvector==0.3.6
+pymilvus==2.6.3
+milvus-lite==3.2.1
+
+# Authentication & Security
+python-jose[cryptography]==3.3.0
+PyJWT==2.10.1
+bcrypt==3.2.2
+passlib==1.7.4
+
+# External Services
+firebase-admin==6.7.0
+google-api-python-client==2.158.0
+google-auth==2.37.0
+google-auth-oauthlib==1.2.0
+slack_sdk==3.27.1
+notion-client==2.2.1
+requests==2.32.3
+duckduckgo-search==6.2.13
+openai==1.55.0
+tenacity==8.3.0
+docker==7.1.0
+
+# Caching (High Performance)
+redis==5.0.1
+async-timeout==4.0.3
+
+# Validation
+pydantic[email]==2.10.6
+
+# Utils
+python-dotenv==1.0.1
+setuptools==69.5.1
+pillow==11.1.0
+
+# Document Parsing (AI Sandbox)
+PyMuPDF==1.24.14
+python-docx==1.1.2
+
+# ========================================
+# BIOMETRIC - Remote Only
+httpx>=0.24.1,<0.28.0
+cryptography==41.0.3
+# Storage
+
+sqladmin[full]==0.17.0
+
+
+# Scheduling
+apscheduler==3.10.4
+croniter==2.0.7

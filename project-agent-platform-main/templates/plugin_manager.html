@@ -1,0 +1,50 @@
+{% extends "sqladmin/layout.html" %}
+{% block content %}
+<div class="col-12">
+    <div class="card">
+        <div class="card-header">
+            <h3 class="card-title">Installed Plugins</h3>
+        </div>
+        <div class="card-body border-bottom py-3">
+            <p>Manage all dynamically loaded plugins here. Restart the FastAPI server to apply changes.</p>
+        </div>
+        <div class="table-responsive">
+            <table class="table card-table table-vcenter text-nowrap datatable">
+                <thead>
+                    <tr>
+                        <th>Plugin Name</th>
+                        <th>Status</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for plugin in plugins %}
+                    <tr>
+                        <td><strong>{{ plugin.name }}</strong></td>
+                        <td>
+                            <span class="badge bg-{{ plugin.status_color }}">{{ plugin.status }}</span>
+                        </td>
+                        <td>
+                            <form method="POST" style="margin: 0;">
+                                <input type="hidden" name="plugin_name" value="{{ plugin.name }}">
+                                {% if plugin.status == 'Active' %}
+                                    <input type="hidden" name="action" value="disable">
+                                    <button type="submit" class="btn btn-danger btn-sm">Disable</button>
+                                {% else %}
+                                    <input type="hidden" name="action" value="enable">
+                                    <button type="submit" class="btn btn-success btn-sm">Enable</button>
+                                {% endif %}
+                            </form>
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr>
+                        <td colspan="3" class="text-center">No plugins found in the plugins directory.</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

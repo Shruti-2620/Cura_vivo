@@ -1,0 +1,56 @@
+# Python
+.venv/
+.agent/
+venv/
+docs/
+.docs/
+tests/
+.tests/
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+ENV/
+.envprod
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Firebase credentials (NEVER commit these!)
+firebase-credentials.json
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project specific
+face_images/
+temp/
+uploads/
+*.log
+
+# Frontend directories
+MedBroFrontend/
+MedBroWebFrontend/
+
+# Railway (keep config files, ignore .railway dir)
+.railway/
+
+# Documentation build
+docs/_build/
+site/
+private_key.pem

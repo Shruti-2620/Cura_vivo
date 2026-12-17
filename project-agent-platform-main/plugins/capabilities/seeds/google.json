@@ -1,0 +1,17 @@
+{
+  "match": ["google"],
+  "spec_type": "discovery",
+  "spec_url": "https://www.googleapis.com/discovery/v1/apis",
+  "auth_style": {"scheme": "bearer"},
+  "preferred_apis": [
+    "drive",
+    "gmail",
+    "calendar",
+    "sheets",
+    "docs",
+    "slides",
+    "tasks",
+    "people"
+  ],
+  "runtime_hint": "Google Workspace — call_capability each step. LINK CLAUSE: Docs/Sheets/Slides → docs.google.com …/edit; Drive file/d/…/view only for binaries (zip/pdf/images). Share as viewer (reader) unless the user asks for editor/commenter. Calendar guests need sendUpdates=all. Playbook: create → share (permissions.create) → gmail send with the real product link. Write as the user unless formal/on-behalf. find_capability goals name ONE step, not the whole playbook."
+}

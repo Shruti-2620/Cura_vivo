@@ -1,0 +1,291 @@
+pipeline {
+    agent any
+
+    parameters {
+        choice(name: 'DEPLOY_ENV', choices: ['dev', 'prod'], description: 'Target Deployment Environment')
+    }
+
+    environment {
+        // ── Env-Specific Config (Resolved in Setup Stage) ──
+        D_HOST_ID = "${params.DEPLOY_ENV == 'prod' ? 'medbrov2-prod-deploy-host' : 'medbrov2-deploy-host'}"
+        D_USER_ID = "${params.DEPLOY_ENV == 'prod' ? 'medbrov2-prod-deploy-user' : 'medbrov2-deploy-user'}"
+        D_PATH_ID = "${params.DEPLOY_ENV == 'prod' ? 'medbrov2-prod-deploy-path' : 'medbrov2-deploy-path'}"
+        D_KEY_ID  = "${params.DEPLOY_ENV == 'prod' ? 'medbrov2-prod-ssh-key' : 'medbrov2-ssh-key'}"
+        D_ENV_ID  = "${params.DEPLOY_ENV == 'prod' ? 'medbrov2-prod-env-file' : 'medbrov2-env-file'}"
+
+        // ── App Config (Shared) ──
+        COMPOSE_PROJECT = 'medbrov2'
+        NGINX_CONF      = "${params.DEPLOY_ENV == 'prod' ? '/etc/nginx/sites-available/medbro_prod' : '/etc/nginx/sites-available/panda2'}"
+        BLUE_PORT        = '8007'
+        GREEN_PORT       = '8008'
+        STATE_FILE       = '.active_slot'
+    }
+
+    options {
+        skipDefaultCheckout(false)
+        timestamps()
+        timeout(time: 15, unit: 'MINUTES')
+        disableConcurrentBuilds()
+    }
+
+    triggers {
+        // Automatically poll for 'dev' only. 
+        // Note: Jenkins uses default parameter values for pollSCM triggers.
+        pollSCM('H/2 * * * *')
+    }
+
+    stages {
+
+        stage('Setup Target') {
+            steps {
+                script {
+                    echo "🎯 Target Environment: ${params.DEPLOY_ENV.toUpperCase()}"
+                    
+                    // Resolve credentials from IDs defined in 'environment' block
+                    withCredentials([
+                        string(credentialsId: env.D_HOST_ID, variable: 'D_HOST'),
+                        string(credentialsId: env.D_USER_ID, variable: 'D_USER'),
+                        string(credentialsId: env.D_PATH_ID, variable: 'D_PATH')
+                    ]) {
+                        env.DEPLOY_HOST = D_HOST
+                        env.DEPLOY_USER = D_USER
+                        env.DEPLOY_PATH = D_PATH
+                    }
+                    env.SSH_CREDENTIALS = env.D_KEY_ID
+                    
+                    echo "📍 Deploying to: ${env.DEPLOY_USER}@${env.DEPLOY_HOST}:${env.DEPLOY_PATH}"
+                }
+            }
+        }
+
+        stage('Checkout') {
+            steps {
+                checkout scm
+                echo "✅ Code checked out: ${env.GIT_COMMIT?.take(7) ?: 'unknown'}"
+            }
+        }
+
+
+        stage('Transfer Code to VPS') {
+            steps {
+                sshagent(credentials: [SSH_CREDENTIALS]) {
+                    withEnv(["D_PATH=${env.DEPLOY_PATH}", "D_USER=${env.DEPLOY_USER}", "D_HOST=${env.DEPLOY_HOST}"]) {
+                        sh '''
+                            ssh -o StrictHostKeyChecking=no ${D_USER}@${D_HOST} "mkdir -p ${D_PATH}"
+                            rsync -avz --delete \
+                                --exclude '.git/' \
+                                --exclude '.venv/' \
+                                --exclude 'venv/' \
+                                --exclude '__pycache__/' \
+                                --exclude '*.pyc' \
+                                --exclude '.env' \
+                                --exclude '.env.local' \
+                                --exclude '*.db' \
+                                --exclude '*.sqlite' \
+                                --exclude 'face_images/' \
+                                --exclude 'temp/' \
+                                --exclude 'uploads/' \
+                                --exclude '*.log' \
+                                --exclude 'docs/' \
+                                --exclude '.agent/' \
+                                --exclude '.agents/' \
+                                --exclude '.active_slot' \
+                                -e "ssh -o StrictHostKeyChecking=no" \
+                                ./ ${D_USER}@${D_HOST}:${D_PATH}/
+                        '''
+                    }
+                    echo '✅ Code transferred to VPS'
+                }
+            }
+        }
+
+        stage('Deploy Edge Worker') {
+            steps {
+                sshagent(credentials: [SSH_CREDENTIALS]) {
+                    withCredentials([
+                        string(credentialsId: 'cloudflare-api-token', variable: 'CF_API_TOKEN'),
+                        string(credentialsId: 'cloudflare-account-id', variable: 'CF_ACCOUNT_ID')
+                    ]) {
+                        // Use VPS's Docker to run wrangler since Jenkins host lacks it
+                        sh """
+                            ssh -o StrictHostKeyChecking=no ${env.DEPLOY_USER}@${env.DEPLOY_HOST} \
+                            "docker run --rm \
+                                -v ${env.DEPLOY_PATH}:/app \
+                                -w /app/infra/streaming/worker \
+                                -e CLOUDFLARE_API_TOKEN=${CF_API_TOKEN} \
+                                -e CLOUDFLARE_ACCOUNT_ID=${CF_ACCOUNT_ID} \
+                                node:20-slim \
+                                npx -y wrangler deploy"
+                        """
+                    }
+                }
+                echo '✅ Edge Worker deployed to Cloudflare'
+            }
+        }
+
+        stage('Deploy .env') {
+            steps {
+                sshagent(credentials: [SSH_CREDENTIALS]) {
+                    withCredentials([file(credentialsId: env.D_ENV_ID, variable: 'ENV_FILE')]) {
+                        withEnv(["D_PATH=${env.DEPLOY_PATH}", "D_USER=${env.DEPLOY_USER}", "D_HOST=${env.DEPLOY_HOST}"]) {
+                            sh '''
+                                # Remove existing .env first to resolve permission issues
+                                ssh -o StrictHostKeyChecking=no ${D_USER}@${D_HOST} "rm -f ${D_PATH}/.env || true"
+                                scp -o StrictHostKeyChecking=no "$ENV_FILE" ${D_USER}@${D_HOST}:${D_PATH}/.env
+                            '''
+                        }
+                    }
+                    echo "✅ .env deployed from ${env.D_ENV_ID}"
+                }
+            }
+        }
+
+        stage('Blue-Green Deploy') {
+            steps {
+                sshagent(credentials: [SSH_CREDENTIALS]) {
+                    withEnv([
+                        "NG_CONF=${env.NGINX_CONF}", 
+                        "D_PATH=${env.DEPLOY_PATH}", 
+                        "S_FILE=${env.STATE_FILE}", 
+                        "B_PORT=${env.BLUE_PORT}", 
+                        "G_PORT=${env.GREEN_PORT}"
+                    ]) {
+                        sh '''
+                            ssh -o StrictHostKeyChecking=no ${DEPLOY_USER}@${DEPLOY_HOST} \
+                            "NG_CONF='${NG_CONF}' D_PATH='${D_PATH}' S_FILE='${S_FILE}' B_PORT='${B_PORT}' G_PORT='${G_PORT}' bash -s" << 'ENDSSH'
+                                cd "${D_PATH}"
+
+                                # ── Detect active slot ──
+                                if [ -f "${S_FILE}" ]; then
+                                    ACTIVE_SLOT=$(cat "${S_FILE}")
+                                else
+                                    ACTIVE_SLOT="none"
+                                fi
+
+                                if [ "${ACTIVE_SLOT}" = "green" ]; then
+                                    NEW_SLOT="blue"
+                                    NEW_PORT="${B_PORT}"
+                                    OLD_SLOT="green"
+                                else
+                                    NEW_SLOT="green"
+                                    NEW_PORT="${G_PORT}"
+                                    OLD_SLOT="${ACTIVE_SLOT}"
+                                fi
+
+                                echo "🔵 Active: ${ACTIVE_SLOT} → Deploying: ${NEW_SLOT} (port ${NEW_PORT})"
+
+                                # ── Build & start new slot ──
+                                echo "🔨 Building and starting ${NEW_SLOT}..."
+                                docker compose --profile ${NEW_SLOT} build
+                                docker compose --profile ${NEW_SLOT} up -d
+
+                                # ── Health check ──
+                                echo "⏳ Waiting for ${NEW_SLOT} to become healthy..."
+                                RETRIES=0
+                                MAX_RETRIES=30
+                                while [ ${RETRIES} -lt ${MAX_RETRIES} ]; do
+                                    HTTP_CODE=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${NEW_PORT}/fcm/health 2>/dev/null || echo '000')
+                                    if [ "${HTTP_CODE}" = "200" ]; then
+                                        echo "✅ ${NEW_SLOT} is healthy (HTTP ${HTTP_CODE})"
+                                        break
+                                    fi
+                                    RETRIES=$((RETRIES + 1))
+                                    echo "   Attempt ${RETRIES}/${MAX_RETRIES} - HTTP ${HTTP_CODE}, retrying..."
+                                    sleep 2
+                                done
+
+                                if [ ${RETRIES} -eq ${MAX_RETRIES} ]; then
+                                    echo "❌ ${NEW_SLOT} failed health check!"
+                                    docker compose --profile ${NEW_SLOT} down
+                                    exit 1
+                                fi
+
+                                # ── Swap nginx ──
+                                echo "🔄 Swapping nginx to ${NEW_SLOT} (port ${NEW_PORT})..."
+                                sudo sed -i "s|proxy_pass http://127.0.0.1:[0-9]\\+/;|proxy_pass http://127.0.0.1:${NEW_PORT}/;|" "${NG_CONF}"
+                                sudo nginx -t && sudo nginx -s reload
+
+                                # ── Stop old slot (drain 5s) ──
+                                if [ "${OLD_SLOT}" != "none" ]; then
+                                    echo "⏳ Draining ${OLD_SLOT} (5s)..."
+                                    sleep 5
+                                    if [ "${OLD_SLOT}" = "blue" ] || [ "${OLD_SLOT}" = "green" ]; then
+                                        docker compose --profile ${OLD_SLOT} down
+                                    elif docker ps --format '{{.Names}}' | grep -q "^medbro_app$"; then
+                                        # Handle legacy cleanup
+                                        docker stop medbro_app && docker rm medbro_app
+                                    fi
+                                fi
+
+                                # ── Update state ──
+                                echo "${NEW_SLOT}" > "${S_FILE}"
+                                echo "✅ ${NEW_SLOT} is now LIVE"
+
+                                # ── Cleanup ──
+                                docker image prune -f || true
+ENDSSH
+'''
+                    }
+                    echo '✅ Blue-green deploy stage finished'
+                }
+            }
+        }
+
+        stage('Post-Deploy Verify') {
+            steps {
+                sshagent(credentials: [SSH_CREDENTIALS]) {
+                    withEnv(["NG_CONF=${env.NGINX_CONF}"]) {
+                        sh '''
+                            ssh -o StrictHostKeyChecking=no ${DEPLOY_USER}@${DEPLOY_HOST} \
+                            "NG_CONF='${NG_CONF}' bash -s" << 'ENDSSH'
+                                echo '⏳ Final verification...'
+                                sleep 3
+
+                                # 1. Check if public traffic is flowing
+                                HTTP_CODE=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8007/fcm/health 2>/dev/null || echo '000')
+                                if [ "${HTTP_CODE}" = "200" ]; then
+                                    echo "✅ Public endpoint (8007) is healthy"
+                                else
+                                    # 2. Check which port nginx is currently targeting
+                                    ACTIVE_PORT=$(grep -oP 'proxy_pass http://127.0.0.1:\\K[0-9]+' "${NG_CONF}")
+                                    echo "   Checking active slot on port ${ACTIVE_PORT}..."
+                                    HTTP_CODE2=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${ACTIVE_PORT}/fcm/health 2>/dev/null || echo '000')
+                                    if [ "${HTTP_CODE2}" = "200" ]; then
+                                        echo "✅ Active slot on port ${ACTIVE_PORT} is healthy"
+                                    else
+                                        echo "❌ Deployment verification failed (8007: ${HTTP_CODE}, ${ACTIVE_PORT}: ${HTTP_CODE2})"
+                                        exit 1
+                                    fi
+                                fi
+ENDSSH
+'''
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo """
+            ╔══════════════════════════════════════╗
+            ║   ✅ MedBrov2 DEPLOYED SUCCESSFULLY  ║
+            ║   Branch: ${env.GIT_BRANCH ?: 'main'}
+            ║   Commit: ${env.GIT_COMMIT?.take(7) ?: 'unknown'}
+            ║   Mode: Blue-Green (Zero Downtime)
+            ╚══════════════════════════════════════╝
+            """
+        }
+        failure {
+            echo """
+            ╔══════════════════════════════════════╗
+            ║   ❌ MedBrov2 DEPLOYMENT FAILED      ║
+            ║   Check console output for details   ║
+            ╚══════════════════════════════════════╝
+            """
+        }
+        always {
+            cleanWs()
+        }
+    }
+}
