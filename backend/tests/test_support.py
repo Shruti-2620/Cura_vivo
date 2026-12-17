@@ -225,10 +225,10 @@ def test_medical_text_never_reaches_provider(hf, who):
 
 
 def test_ai_ticket_draft(hf, who):
-    hf.script.append({"content": "Hi [name],\n\nWe will email your bill within one working day.\n\nCURA Support"})
+    hf.script.append({"content": "Hi,\n\nWe will email your bill within one working day.\n\nKind regards,\nCURA Support"})
     tid = raise_ticket(who["meera"], description="Please send a copy of my bill. Call me on 90000 00001. Meera Nair")
     d = who["neil"]("GET", f"/tickets/{tid}").json()["draft"]
-    assert d["mode"] == "ai" and d["body"].startswith("Hi Meera,")
+    assert d["mode"] == "ai" and d["body"] == "Hi Meera,\n\nWe will email your bill within one working day.\n\nCURA Support"
     prompt = hf.sent[0]["body"]["messages"][1]["content"]
     assert "Meera" not in prompt and "90000" not in prompt and "one working day" in prompt
 

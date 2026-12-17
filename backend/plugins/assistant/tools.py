@@ -53,6 +53,12 @@ class SearchFaqs(BaseTool):
         return "\n\n".join(f"Q: {r['question']}\nA: {r['answer']}" for r in rows) or "No help article covers this."
 
 
+def whose(turn: Turn) -> str:
+    """Tells the model who the result is about, by relationship only, never by name."""
+    relation = turn.subject["relationship"]
+    return "the patient" if relation == "Me" else f"the patient's {'family member' if relation == 'Other' else relation.lower()}, not the patient"
+
+
 def add_card(turn: Turn, kind: str, items: list) -> None:
     if kind not in [c["type"] for c in turn.cards]:
         turn.cards.append({"type": kind, "items": items, "person": turn.subject["name"]})
@@ -68,7 +74,7 @@ class ListPrescriptions(BaseTool):
             return "The patient has no saved prescriptions."
         add_card(turn, "prescriptions", [
             {"visit_id": v["_id"], "date": v["date"], "doctor": v["doctor_name"], "text": v["prescription"]} for v in rows])
-        return f"{len(rows)} saved prescription(s) are now shown to the patient on screen. You cannot see their contents."
+        return f"{len(rows)} saved prescription(s) of {whose(turn)} are now shown on screen. You cannot see their contents."
 
 
 class ListVisits(BaseTool):
@@ -82,7 +88,7 @@ class ListVisits(BaseTool):
         add_card(turn, "visits", [
             {"visit_id": v["_id"], "date": v["date"], "doctor": v["doctor_name"], "specialty": v["specialty"],
              "reason": v["reason"]} for v in rows])
-        return f"{len(rows)} visit(s) are now shown to the patient on screen. You cannot see their contents."
+        return f"{len(rows)} visit(s) of {whose(turn)} are now shown on screen. You cannot see their contents."
 
 
 class TicketStatus(BaseTool):

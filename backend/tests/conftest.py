@@ -5,6 +5,8 @@ from pathlib import Path
 
 os.environ["MONGODB_DB"] = "cura_test"
 os.environ["HF_TOKEN"] = ""
+os.environ["HF_BASE_URL"] = "https://router.huggingface.co/v1"
+os.environ["HF_MODEL"], os.environ["HF_FALLBACK_MODEL"] = "main-model", "backup-model"
 os.environ["DEMO_MODE"] = "true"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
