@@ -60,6 +60,11 @@ def test_full_ticket_workflow(who):
     assert who["neil"]("POST", f"/tickets/{tid}/reply", {"body": "Late reply"}).status_code == 409
 
 
+def test_general_tickets_are_sorted(who):
+    tid = raise_ticket(who["meera"], subject="Lab result", description="When will my lab report be ready?", category="General")
+    assert who["neil"]("GET", f"/tickets/{tid}").json()["category"] == "Reports"
+
+
 def test_ticket_privacy(who):
     tid = raise_ticket(who["meera"])
     assert who["arjun"]("GET", f"/tickets/{tid}").status_code == 404

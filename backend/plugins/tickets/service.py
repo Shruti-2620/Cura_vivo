@@ -21,6 +21,8 @@ def create_ticket(user: dict, subject: str, description: str, category: str, *, 
     text = f"{subject}\n{description}"
     emergency = safety.is_emergency(text)
     medical = category == MEDICAL or emergency or safety.is_clinical(text)
+    if category == "General":
+        category = curo.guess_category(text)
     doctors = treating_doctors(patient["_id"]) if medical else []
     if doctor_id and medical and doctor_id not in [d["id"] for d in doctors]:
         raise HTTPException(422, "Choose a doctor this person has visited.")
